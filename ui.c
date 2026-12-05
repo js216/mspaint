@@ -1,0 +1,426 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <X11/Xatom.h>
+#include <X11/Xutil.h>
+
+#include "paint.h"
+
+XCtx X;
+
+static unsigned long rmask, gmask, bmask;
+static int rshift, gshift, bshift, rbits, gbits, bbits, standard_masks;
+
+static void mask_info(unsigned long m, int *shift, int *bits)
+{
+	*shift = 0;
+	*bits = 0;
+	if (!m)
+		return;
+	while (!(m >> *shift & 1))
+		(*shift)++;
+	while (m >> (*shift + *bits) & 1)
+		(*bits)++;
+}
+
+unsigned long pix(uint32_t rgb)
+{
+	if (standard_masks)
+		return rgb;
+	unsigned long r = (rgb >> 16 & 0xFF) >> (8 - rbits);
+	unsigned long g = (rgb >> 8 & 0xFF) >> (8 - gbits);
+	unsigned long b = (rgb & 0xFF) >> (8 - bbits);
+	return r << rshift | g << gshift | b << bshift;
+}
+
+static XFontStruct *load_font(const char *const *names)
+{
+	for (; *names; names++) {
+		XFontStruct *f = XLoadQueryFont(X.dpy, *names);
+		if (f)
+			return f;
+	}
+	return NULL;
+}
+
+void ui_init_ctx(void)
+{
+	X.screen = DefaultScreen(X.dpy);
+	XVisualInfo tmpl, *vi;
+	int n;
+	tmpl.screen = X.screen;
+	tmpl.class = TrueColor;
+	vi = XGetVisualInfo(X.dpy, VisualScreenMask | VisualClassMask, &tmpl, &n);
+	if (!vi) {
+		fprintf(stderr, "mspaint: a TrueColor display is required\n");
+		exit(1);
+	}
+	int best = 0;
+	for (int i = 0; i < n; i++)
+		if (vi[i].visualid == XVisualIDFromVisual(DefaultVisual(X.dpy, X.screen)))
+			best = i;
+	X.visual = vi[best].visual;
+	X.depth = vi[best].depth;
+	rmask = vi[best].red_mask;
+	gmask = vi[best].green_mask;
+	bmask = vi[best].blue_mask;
+	XFree(vi);
+	mask_info(rmask, &rshift, &rbits);
+	mask_info(gmask, &gshift, &gbits);
+	mask_info(bmask, &bshift, &bbits);
+	standard_masks = rmask == 0xFF0000 && gmask == 0xFF00 && bmask == 0xFF;
+	X.cmap = X.visual == DefaultVisual(X.dpy, X.screen)
+	             ? DefaultColormap(X.dpy, X.screen)
+	             : XCreateColormap(X.dpy, RootWindow(X.dpy, X.screen), X.visual, AllocNone);
+
+	static const char *const regular[] = {
+		"-*-helvetica-medium-r-normal--11-*-*-*-p-*-iso8859-1",
+		"-*-helvetica-medium-r-normal--12-*-*-*-p-*-iso8859-1",
+		"-*-*-medium-r-normal--11-*-*-*-p-*-iso8859-1",
+		"6x13", "fixed", NULL
+	};
+	static const char *const bold[] = {
+		"-*-helvetica-bold-r-normal--11-*-*-*-p-*-iso8859-1",
+		"-*-helvetica-bold-r-normal--12-*-*-*-p-*-iso8859-1",
+		"6x13bold", "fixed", NULL
+	};
+	X.font = load_font(regular);
+	X.bold = load_font(bold);
+	if (!X.font) {
+		fprintf(stderr, "mspaint: no usable font\n");
+		exit(1);
+	}
+	if (!X.bold)
+		X.bold = X.font;
+
+	X.wm_protocols = XInternAtom(X.dpy, "WM_PROTOCOLS", False);
+	X.wm_delete = XInternAtom(X.dpy, "WM_DELETE_WINDOW", False);
+	X.clipboard = XInternAtom(X.dpy, "CLIPBOARD", False);
+	X.targets = XInternAtom(X.dpy, "TARGETS", False);
+	X.utf8 = XInternAtom(X.dpy, "UTF8_STRING", False);
+	X.incr = XInternAtom(X.dpy, "INCR", False);
+	X.mime_png = XInternAtom(X.dpy, "image/png", False);
+	X.mime_bmp = XInternAtom(X.dpy, "image/bmp", False);
+	X.xa_atom = XA_ATOM;
+	X.prop = XInternAtom(X.dpy, "MSPAINT_SELECTION", False);
+}
+
+int ui_font_ascent(void) { return X.font->ascent; }
+int ui_font_height(void) { return X.font->ascent + X.font->descent; }
+
+void ui_fill(Drawable d, GC gc, int x, int y, int w, int h, uint32_t c)
+{
+	if (w <= 0 || h <= 0)
+		return;
+	XSetForeground(X.dpy, gc, pix(c));
+	XFillRectangle(X.dpy, d, gc, x, y, w, h);
+}
+
+void ui_line(Drawable d, GC gc, int x0, int y0, int x1, int y1, uint32_t c)
+{
+	XSetForeground(X.dpy, gc, pix(c));
+	XDrawLine(X.dpy, d, gc, x0, y0, x1, y1);
+}
+
+void ui_hline(Drawable d, GC gc, int x0, int x1, int y, uint32_t c)
+{
+	ui_fill(d, gc, x0, y, x1 - x0 + 1, 1, c);
+}
+
+void ui_vline(Drawable d, GC gc, int x, int y0, int y1, uint32_t c)
+{
+	ui_fill(d, gc, x, y0, 1, y1 - y0 + 1, c);
+}
+
+void ui_point(Drawable d, GC gc, int x, int y, uint32_t c)
+{
+	ui_fill(d, gc, x, y, 1, 1, c);
+}
+
+void ui_rect(Drawable d, GC gc, int x, int y, int w, int h, uint32_t c)
+{
+	if (w <= 0 || h <= 0)
+		return;
+	ui_hline(d, gc, x, x + w - 1, y, c);
+	ui_hline(d, gc, x, x + w - 1, y + h - 1, c);
+	ui_vline(d, gc, x, y, y + h - 1, c);
+	ui_vline(d, gc, x + w - 1, y, y + h - 1, c);
+}
+
+static void edge(Drawable d, GC gc, int x, int y, int w, int h, uint32_t tl, uint32_t br)
+{
+	ui_hline(d, gc, x, x + w - 2, y, tl);
+	ui_vline(d, gc, x, y, y + h - 2, tl);
+	ui_hline(d, gc, x, x + w - 1, y + h - 1, br);
+	ui_vline(d, gc, x + w - 1, y, y + h - 1, br);
+}
+
+/* Push-button edge: white and black outside, light and grey inside. */
+void ui_raised(Drawable d, GC gc, int x, int y, int w, int h)
+{
+	edge(d, gc, x, y, w, h, C_HILITE, C_DARK);
+	edge(d, gc, x + 1, y + 1, w - 2, h - 2, C_LIGHT, C_SHADOW);
+}
+
+/* Edit-field edge: grey and white outside, black and light inside. */
+void ui_sunken(Drawable d, GC gc, int x, int y, int w, int h)
+{
+	edge(d, gc, x, y, w, h, C_SHADOW, C_HILITE);
+	edge(d, gc, x + 1, y + 1, w - 2, h - 2, C_DARK, C_LIGHT);
+}
+
+void ui_thin_raised(Drawable d, GC gc, int x, int y, int w, int h)
+{
+	edge(d, gc, x, y, w, h, C_HILITE, C_SHADOW);
+}
+
+void ui_thin_sunken(Drawable d, GC gc, int x, int y, int w, int h)
+{
+	edge(d, gc, x, y, w, h, C_SHADOW, C_HILITE);
+}
+
+/* Push-button held down. */
+void ui_pressed(Drawable d, GC gc, int x, int y, int w, int h)
+{
+	ui_rect(d, gc, x, y, w, h, C_DARK);
+	ui_rect(d, gc, x + 1, y + 1, w - 2, h - 2, C_SHADOW);
+}
+
+void ui_dither(Drawable d, GC gc, int x, int y, int w, int h, uint32_t a, uint32_t b)
+{
+	ui_fill(d, gc, x, y, w, h, a);
+	XSetForeground(X.dpy, gc, pix(b));
+	XPoint pts[512];
+	int n = 0;
+	for (int j = 0; j < h; j++) {
+		for (int i = (j + x + y) & 1; i < w; i += 2) {
+			pts[n].x = x + i;
+			pts[n].y = y + j;
+			if (++n == 512) {
+				XDrawPoints(X.dpy, d, gc, pts, n, CoordModeOrigin);
+				n = 0;
+			}
+		}
+	}
+	if (n)
+		XDrawPoints(X.dpy, d, gc, pts, n, CoordModeOrigin);
+}
+
+void ui_focus_rect(Drawable d, GC gc, int x, int y, int w, int h)
+{
+	XSetForeground(X.dpy, gc, pix(C_DARK));
+	for (int i = 0; i < w; i += 2) {
+		XDrawPoint(X.dpy, d, gc, x + i, y);
+		XDrawPoint(X.dpy, d, gc, x + i, y + h - 1);
+	}
+	for (int j = 0; j < h; j += 2) {
+		XDrawPoint(X.dpy, d, gc, x, y + j);
+		XDrawPoint(X.dpy, d, gc, x + w - 1, y + j);
+	}
+}
+
+int ui_text_width(XFontStruct *f, const char *s)
+{
+	return XTextWidth(f, s, (int)strlen(s));
+}
+
+/* Width of a label whose '&' marks the mnemonic letter. */
+int ui_label_width(XFontStruct *f, const char *s)
+{
+	char buf[256];
+	size_t n = 0;
+	for (; *s && n + 1 < sizeof buf; s++)
+		if (*s != '&')
+			buf[n++] = *s;
+	buf[n] = 0;
+	return ui_text_width(f, buf);
+}
+
+/* y is the top of the text line. */
+void ui_text(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s, uint32_t c)
+{
+	XSetFont(X.dpy, gc, f->fid);
+	XSetForeground(X.dpy, gc, pix(c));
+	XDrawString(X.dpy, d, gc, x, y + f->ascent, s, (int)strlen(s));
+}
+
+void ui_label(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s,
+              uint32_t c, int underline)
+{
+	char buf[256];
+	size_t n = 0;
+	int ux = -1, uw = 0;
+	for (; *s && n + 1 < sizeof buf; s++) {
+		if (*s == '&' && s[1]) {
+			s++;
+			if (*s != '&') {
+				ux = XTextWidth(f, buf, (int)n);
+				uw = XTextWidth(f, s, 1);
+			}
+		}
+		buf[n++] = *s;
+	}
+	buf[n] = 0;
+	ui_text(d, gc, f, x, y, buf, c);
+	if (underline && ux >= 0)
+		ui_hline(d, gc, x + ux, x + ux + uw - 1, y + f->ascent + 1, c);
+}
+
+void ui_label_disabled(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s)
+{
+	ui_label(d, gc, f, x + 1, y + 1, s, C_HILITE, 1);
+	ui_label(d, gc, f, x, y, s, C_SHADOW, 1);
+}
+
+static const struct {
+	char ch;
+	uint32_t c;
+} icon_map[] = {
+	{ 'k', 0x000000 }, { 'w', 0xFFFFFF }, { 'g', 0x808080 }, { 's', 0xC0C0C0 },
+	{ 'l', 0xDFDFDF }, { 'r', 0xFF0000 }, { 'R', 0x800000 }, { 'y', 0xFFFF00 },
+	{ 'Y', 0x808000 }, { 'b', 0x0000FF }, { 'B', 0x000080 }, { 'c', 0x00FFFF },
+	{ 'C', 0x008080 }, { 'n', 0x00FF00 }, { 'G', 0x008000 }, { 'm', 0xFF00FF },
+	{ 'o', 0xFF8040 }, { 't', 0xE0B070 }, { 'e', 0x804000 }, { 'p', 0xFFC0C0 },
+};
+
+static int icon_color(char ch, uint32_t *c)
+{
+	for (size_t i = 0; i < sizeof icon_map / sizeof *icon_map; i++) {
+		if (icon_map[i].ch == ch) {
+			*c = icon_map[i].c;
+			return 1;
+		}
+	}
+	return 0;
+}
+
+/* Draws the icon with one XDrawPoints request per colour. */
+void ui_icon(Drawable d, GC gc, int x, int y, const char *const *rows)
+{
+	XPoint pts[16 * 32];
+	for (size_t k = 0; k < sizeof icon_map / sizeof *icon_map; k++) {
+		int n = 0;
+		for (int j = 0; j < 16 && rows[j]; j++) {
+			for (int i = 0; rows[j][i] && i < 32; i++) {
+				if (rows[j][i] == icon_map[k].ch) {
+					pts[n].x = (short)(x + i);
+					pts[n].y = (short)(y + j);
+					n++;
+				}
+			}
+		}
+		if (n) {
+			XSetForeground(X.dpy, gc, pix(icon_map[k].c));
+			XDrawPoints(X.dpy, d, gc, pts, n, CoordModeOrigin);
+		}
+	}
+}
+
+/* Embossed rendering of an icon, for disabled controls. */
+void ui_icon_gray(Drawable d, GC gc, int x, int y, const char *const *rows)
+{
+	for (int pass = 0; pass < 2; pass++) {
+		for (int j = 0; j < 16 && rows[j]; j++) {
+			for (int i = 0; rows[j][i]; i++) {
+				uint32_t c;
+				if (!icon_color(rows[j][i], &c))
+					continue;
+				int lum = ((c >> 16 & 255) * 3 + (c >> 8 & 255) * 6 + (c & 255)) / 10;
+				if (lum > 160)
+					continue;
+				if (pass == 0)
+					ui_point(d, gc, x + i + 1, y + j + 1, C_HILITE);
+				else
+					ui_point(d, gc, x + i, y + j, C_SHADOW);
+			}
+		}
+	}
+}
+
+void ui_check(Drawable d, GC gc, int x, int y, uint32_t c)
+{
+	for (int i = 0; i < 7; i++) {
+		int dy = i < 3 ? i : 4 - (i - 2);
+		ui_vline(d, gc, x + i, y + 2 + dy, y + 4 + dy, c);
+	}
+}
+
+/* Solid triangle of size 4 (7 wide); dir 0=up 1=down 2=left 3=right.
+ * (x,y) is the triangle's centre. */
+void ui_arrow(Drawable d, GC gc, int x, int y, int dir, uint32_t c)
+{
+	for (int i = 0; i < 4; i++) {
+		switch (dir) {
+		case 0: ui_hline(d, gc, x - i, x + i, y - 2 + i, c); break;
+		case 1: ui_hline(d, gc, x - 3 + i, x + 3 - i, y - 1 + i, c); break;
+		case 2: ui_vline(d, gc, x - 2 + i, y - i, y + i, c); break;
+		default: ui_vline(d, gc, x - 1 + i, y - 3 + i, y + 3 - i, c); break;
+		}
+	}
+}
+
+/* Thumb geometry along the track; returns 0 when everything is visible. */
+int ui_scroll_thumb(Rect r, int vertical, int pos, int page, int total, int *tpos, int *tlen)
+{
+	int len = vertical ? r.h : r.w;
+	int track = len - 32;
+	if (total <= page || track < 8)
+		return 0;
+	int t = (int)((long long)track * page / total);
+	if (t < 8)
+		t = 8;
+	int range = total - page;
+	*tlen = t;
+	*tpos = 16 + (int)((long long)(track - t) * pos / range);
+	return 1;
+}
+
+/* pressed: 1 = first arrow, 2 = second arrow. */
+void ui_scrollbar(Drawable d, GC gc, Rect r, int vertical, int pos, int page, int total,
+                  int pressed)
+{
+	ui_dither(d, gc, r.x, r.y, r.w, r.h, C_FACE, C_HILITE);
+	int bx2 = vertical ? r.x : r.x + r.w - 16, by2 = vertical ? r.y + r.h - 16 : r.y;
+	for (int k = 0; k < 2; k++) {
+		int bx = k ? bx2 : r.x, by = k ? by2 : r.y, off = pressed == k + 1;
+		ui_fill(d, gc, bx, by, 16, 16, C_FACE);
+		if (off)
+			ui_rect(d, gc, bx, by, 16, 16, C_SHADOW);
+		else
+			ui_raised(d, gc, bx, by, 16, 16);
+		int dir = vertical ? (k ? 1 : 0) : (k ? 3 : 2);
+		ui_arrow(d, gc, bx + 7 + off, by + 7 + off, dir, total > page ? C_DARK : C_SHADOW);
+	}
+	int tp, tl;
+	if (ui_scroll_thumb(r, vertical, pos, page, total, &tp, &tl)) {
+		int tx = vertical ? r.x : r.x + tp, ty = vertical ? r.y + tp : r.y;
+		int tw = vertical ? 16 : tl, th = vertical ? tl : 16;
+		ui_fill(d, gc, tx, ty, tw, th, C_FACE);
+		ui_raised(d, gc, tx, ty, tw, th);
+	}
+}
+
+void ui_put_rgb(Drawable d, GC gc, const uint32_t *px, int w, int h, int dx, int dy)
+{
+	if (w <= 0 || h <= 0)
+		return;
+	uint32_t *buf = (uint32_t *)px;
+	uint32_t *conv = NULL;
+	if (!standard_masks) {
+		conv = malloc((size_t)w * h * sizeof *conv);
+		if (!conv)
+			abort();
+		for (size_t i = 0; i < (size_t)w * h; i++)
+			conv[i] = (uint32_t)pix(px[i]);
+		buf = conv;
+	}
+	XImage *xi = XCreateImage(X.dpy, X.visual, X.depth, ZPixmap, 0, (char *)buf, w, h, 32,
+	                          w * 4);
+	if (xi) {
+		XPutImage(X.dpy, d, gc, xi, 0, 0, dx, dy, w, h);
+		xi->data = NULL;
+		XDestroyImage(xi);
+	}
+	free(conv);
+}

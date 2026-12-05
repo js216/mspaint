@@ -1,0 +1,7 @@
+*.o
+/mspaint
+gmon.out
+tests/unit
+tests/imgdump
+tests/mspaint-asan
+tests/out/

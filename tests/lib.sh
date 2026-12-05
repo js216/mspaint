@@ -1,0 +1,108 @@
+# Helpers for scenario scripts. Sourced by run.sh, which sets DISPLAY, WID
+# (the main window) and OUT. The main window sits at the screen origin at its
+# default size of 640x520, so window and screen coordinates are the same.
+
+TOOLS="freesel select eraser fill pick magnifier pencil brush airbrush text line curve rect polygon ellipse rrect"
+CUR_TOOL=pencil
+
+settle() { sleep "${1:-0.15}"; }
+
+# click BUTTON X Y
+click() { xdotool mousemove --sync "$2" "$3" click "$1"; settle 0.05; }
+
+dblclick() { xdotool mousemove --sync "$2" "$3" click --repeat 2 --delay 80 "$1"; settle 0.05; }
+
+# drag BUTTON X0 Y0 X1 Y1 [X2 Y2 ...]
+drag() {
+	b=$1; shift
+	xdotool mousemove --sync "$1" "$2" mousedown "$b"; shift 2
+	while [ $# -ge 2 ]; do
+		xdotool mousemove --sync "$1" "$2"; shift 2
+	done
+	xdotool mouseup "$b"; settle 0.05
+}
+
+key() { xdotool key --clearmodifiers "$@"; settle 0.05; }
+typetext() { xdotool type --delay 15 "$1"; settle 0.05; }
+
+tool() {
+	i=0
+	for t in $TOOLS; do
+		if [ "$t" = "$1" ]; then
+			click 1 $((15 + (i % 2) * 25)) $((35 + (i / 2) * 25))
+			CUR_TOOL=$1
+			return
+		fi
+		i=$((i + 1))
+	done
+	echo "unknown tool $1" >&2
+	return 1
+}
+
+# option N: the Nth entry of the options box below the tool box
+option() {
+	n=$1
+	case $CUR_TOOL in
+	select|freesel|text) click 1 27 $((247 + n * 30)) ;;
+	eraser) click 1 27 $((241 + n * 15)) ;;
+	magnifier) click 1 27 $((240 + n * 15)) ;;
+	brush) click 1 $((16 + (n % 3) * 12)) $((240 + (n / 3) * 15)) ;;
+	airbrush) case $n in 0) click 1 17 244 ;; 1) click 1 35 244 ;; *) click 1 28 274 ;; esac ;;
+	line|curve) click 1 27 $((238 + n * 12)) ;;
+	*) click 1 27 $((242 + n * 20)) ;;
+	esac
+}
+
+# fg N / bg N: pick palette entry N (0-27) as foreground or background
+fg() { click 1 $((40 + ($1 % 14) * 16)) $((466 + ($1 / 14) * 16)); }
+bg() { click 3 $((40 + ($1 % 14) * 16)) $((466 + ($1 / 14) * 16)); }
+
+# waitwin TITLE: sets DLG to the window with that exact title once it is mapped
+waitwin() {
+	DLG=
+	id=$(timeout 5 xdotool search --sync --onlyvisible --name "^$1\$" | head -1)
+	if [ -z "$id" ]; then
+		echo "  FAIL  window \"$1\" did not appear (screen in $OUT/timeout.png)" >&2
+		import -window root "$OUT/timeout.png"
+		FAILED=$((FAILED + 1))
+		return 1
+	fi
+	xdotool windowfocus --sync "$id" 2>/dev/null
+	settle
+	DLG=$id
+}
+
+# shot NAME [WINDOW]: captures a window and compares it with ref/NAME.png
+shot() {
+	xdotool mousemove --sync 1000 740
+	settle 0.25
+	import -window "${2:-$WID}" "$OUT/$1.png"
+	check_png "$1"
+}
+
+check_png() {
+	if [ "${UPDATE:-0}" = 1 ] || [ ! -f "ref/$1.png" ]; then
+		cp "$OUT/$1.png" "ref/$1.png"
+		echo "  ref   $1"
+		return
+	fi
+	diff=$(compare -metric AE "ref/$1.png" "$OUT/$1.png" "$OUT/$1-diff.png" 2>&1)
+	if [ "$diff" = 0 ]; then
+		echo "  ok    $1"
+		rm -f "$OUT/$1-diff.png"
+	else
+		echo "  FAIL  $1 ($diff pixels differ, see $OUT/$1-diff.png)"
+		FAILED=$((FAILED + 1))
+	fi
+}
+
+# expect DESCRIPTION COMMAND...: a non-image check
+expect() {
+	d=$1; shift
+	if "$@"; then
+		echo "  ok    $d"
+	else
+		echo "  FAIL  $d"
+		FAILED=$((FAILED + 1))
+	fi
+}

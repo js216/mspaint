@@ -1,0 +1,35 @@
+Paint, the bitmap editor that shipped with Windows 98, drew pixels with sixteen
+tools, a 28-colour palette and three levels of undo. This repository is a
+clean-room rewrite of it in C99 for the X Window System.
+
+
+Getting Started
+-------------------------
+
+Prerequisites on Debian or Ubuntu:
+
+    sudo apt install build-essential libx11-dev
+
+Build it and open a picture:
+
+    make
+    ./mspaint picture.bmp
+
+Paint reads BMP files of every common depth and saves 24-bit BMP. Screenshots
+and other pictures on the clipboard paste in as PNG or BMP.
+
+
+Testing
+-------------------------
+
+The tests drive the program on a private Xvfb server and compare screenshots
+with the references in tests/ref:
+
+    sudo apt install xvfb xdotool imagemagick xclip
+    make test
+
+
+License
+-------------------------
+
+GNU General Public License, version 3 only. See LICENSE.
