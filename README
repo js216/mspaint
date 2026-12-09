@@ -19,6 +19,28 @@ Paint reads BMP files of every common depth and saves 24-bit BMP. Screenshots
 and other pictures on the clipboard paste in as PNG or BMP.
 
 
+Keyboard
+-------------------------
+
+Besides the Ctrl shortcuts shown in the menus, single keys pick tools, sizes
+and colours (except while typing text):
+
+    P  pencil         L        line              S        select
+    B  brush          Shift+L  curve             Shift+S  free-form select
+    A  airbrush       R        rectangle         I        pick colour
+    E  eraser         Shift+R  rounded rectangle Z        magnifier
+    F  fill           O        ellipse           T        text
+                      N        polygon
+
+    [ ]          thinner / thicker: line and outline width, brush,
+                 eraser and airbrush size
+    1-9, 0       foreground colour: 1 black, 2 white, 3 red, 4 green,
+                 5 blue, 6 yellow, 7 cyan, 8 magenta, 9 gray, 0 orange
+    Shift+1-0    background colour, same numbers
+    X            swap foreground and background colours
+    D            black foreground, white background
+
+
 Testing
 -------------------------
 

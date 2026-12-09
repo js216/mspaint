@@ -3172,6 +3172,84 @@ static void on_release(XButtonEvent *e)
 		canvas_release(e);
 }
 
+static int clampi(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+
+/* [ and ]: one step thinner or thicker in the current tool's size options */
+static void step_size(int d)
+{
+	switch (A.tool) {
+	case T_ERASER: A.eraser = clampi(A.eraser + d, 0, 3); break;
+	case T_AIRBRUSH: A.airbrush = clampi(A.airbrush + d, 0, 2); break;
+	case T_BRUSH: {
+		/* each row holds one shape, largest first */
+		int row = A.brush / 3, col = clampi(A.brush % 3 - d, 0, 2);
+		A.brush = row * 3 + col;
+		break;
+	}
+	case T_LINE:
+	case T_CURVE:
+	case T_RECT:
+	case T_POLYGON:
+	case T_ELLIPSE:
+	case T_RRECT:
+		A.linew = clampi(A.linew + d, 1, 5);
+		if (A.poly_active)
+			poly_preview();
+		break;
+	}
+}
+
+/* Single keys without Ctrl: tools, sizes and colors. ks is the unshifted keysym. */
+static int tool_key(KeySym ks, int shift)
+{
+	int t = -1;
+	switch (ks) {
+	case XK_p: t = T_PENCIL; break;
+	case XK_b: t = T_BRUSH; break;
+	case XK_a: t = T_AIRBRUSH; break;
+	case XK_e: t = T_ERASER; break;
+	case XK_f: t = T_FILL; break;
+	case XK_i: t = T_PICK; break;
+	case XK_z: t = T_MAGNIFY; break;
+	case XK_t: t = T_TEXT; break;
+	case XK_s: t = shift ? T_FREESEL : T_SELECT; break;
+	case XK_l: t = shift ? T_CURVE : T_LINE; break;
+	case XK_r: t = shift ? T_RRECT : T_RECT; break;
+	case XK_o: t = T_ELLIPSE; break;
+	case XK_n: t = T_POLYGON; break;
+	case XK_bracketleft: step_size(-1); return 1;
+	case XK_bracketright: step_size(1); return 1;
+	case XK_x: {
+		uint32_t c = A.fg;
+		A.fg = A.bg;
+		A.bg = c;
+		return 1;
+	}
+	case XK_d:
+		A.fg = 0x000000;
+		A.bg = 0xFFFFFF;
+		return 1;
+	}
+	if (t >= 0) {
+		set_tool(t);
+		return 1;
+	}
+	if (ks >= XK_0 && ks <= XK_9) {
+		/* palette slots of black, white, red, green, blue, yellow, cyan,
+		   magenta, gray and orange, for keys 1-9 and 0 */
+		static const int digit_color[10] = { 0, 14, 16, 18, 20, 17, 19, 21, 1, 27 };
+		int i = digit_color[ks == XK_0 ? 9 : ks - XK_1];
+		if (shift) {
+			A.bg = A.pal[i];
+		} else {
+			A.fg = A.pal[i];
+			A.pal_sel = i;
+		}
+		return 1;
+	}
+	return 0;
+}
+
 static void on_key(XKeyEvent *e)
 {
 	char txt[16];
@@ -3255,6 +3333,8 @@ static void on_key(XKeyEvent *e)
 		do_cmd(CMD_CLEARSEL);
 		return;
 	}
+	if (!alt && tool_key(XLookupKeysym(e, 0), shift))
+		return;
 	if (A.sel.active && (ks == XK_Left || ks == XK_Right || ks == XK_Up || ks == XK_Down)) {
 		sel_lift(1);
 		A.sel.x += ks == XK_Left ? -1 : ks == XK_Right ? 1 : 0;
