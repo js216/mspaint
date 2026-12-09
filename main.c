@@ -1897,19 +1897,9 @@ static void paste_image(Image im)
 	if (A.tool != T_SELECT && A.tool != T_FREESEL)
 		set_tool(T_SELECT);
 	push_undo();
-	if (im.w > A.img.w || im.h > A.img.h) {
-		int r = dlg_message("Paint",
-		                    "The image in the clipboard is larger than the bitmap.\n"
-		                    "Would you like the bitmap enlarged?",
-		                    MB_YESNOCANCEL);
-		if (r == ID_CANCEL) {
-			drop_undo();
-			img_free(&im);
-			return;
-		}
-		if (r == ID_YES)
-			resize_canvas(im.w > A.img.w ? im.w : A.img.w, im.h > A.img.h ? im.h : A.img.h);
-	}
+	/* A pasted image larger than the bitmap enlarges it, without asking. */
+	if (im.w > A.img.w || im.h > A.img.h)
+		resize_canvas(im.w > A.img.w ? im.w : A.img.w, im.h > A.img.h ? im.h : A.img.h);
 	int x = (A.scrollx - MARGIN) / A.zoom, y = (A.scrolly - MARGIN) / A.zoom;
 	if (x < 0) x = 0;
 	if (y < 0) y = 0;

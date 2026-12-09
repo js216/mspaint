@@ -16,3 +16,11 @@ convert -size 120x80 xc:'#336699' -fill white -draw 'rectangle 10,10 60,40' "$OU
 xclip -selection clipboard -t image/png -i "$OUT/screen.png"; settle 0.3
 key ctrl+v; settle 0.5
 shot paste-png
+key Escape
+convert -size 500x350 xc:'#993366' "$OUT/big.png"
+xclip -selection clipboard -t image/png -i "$OUT/big.png"; settle 0.3
+key ctrl+v; settle 0.5
+expect "pasting a larger image asks nothing" sh -c "! xdotool search --onlyvisible --name '^Paint\$' >/dev/null"
+key Escape; key ctrl+a; key ctrl+c; settle 0.3
+timeout 3 xclip -selection clipboard -t image/png -o >"$OUT/enlarged.png" 2>/dev/null
+expect "bitmap enlarged to 500x350" sh -c "[ \"\$(identify -format '%wx%h' '$OUT/enlarged.png')\" = 500x350 ]"
