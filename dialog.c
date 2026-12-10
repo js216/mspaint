@@ -795,7 +795,7 @@ int dlg_message(const char *title, const char *text, int kind)
 	for (const char *s = text; *s;) {
 		const char *e = strchr(s, '\n');
 		size_t n = e ? (size_t)(e - s) : strlen(s);
-		int w = XTextWidth(X.font, s, (int)n);
+		int w = ui_text_nwidth(X.font, s, n);
 		if (w > tw)
 			tw = w;
 		lines++;

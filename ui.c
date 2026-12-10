@@ -34,16 +34,6 @@ unsigned long pix(uint32_t rgb)
 	return r << rshift | g << gshift | b << bshift;
 }
 
-static XFontStruct *load_font(const char *const *names)
-{
-	for (; *names; names++) {
-		XFontStruct *f = XLoadQueryFont(X.dpy, *names);
-		if (f)
-			return f;
-	}
-	return NULL;
-}
-
 void ui_init_ctx(void)
 {
 	X.screen = DefaultScreen(X.dpy);
@@ -74,25 +64,9 @@ void ui_init_ctx(void)
 	             ? DefaultColormap(X.dpy, X.screen)
 	             : XCreateColormap(X.dpy, RootWindow(X.dpy, X.screen), X.visual, AllocNone);
 
-	static const char *const regular[] = {
-		"-*-helvetica-medium-r-normal--11-*-*-*-p-*-iso8859-1",
-		"-*-helvetica-medium-r-normal--12-*-*-*-p-*-iso8859-1",
-		"-*-*-medium-r-normal--11-*-*-*-p-*-iso8859-1",
-		"6x13", "fixed", NULL
-	};
-	static const char *const bold[] = {
-		"-*-helvetica-bold-r-normal--11-*-*-*-p-*-iso8859-1",
-		"-*-helvetica-bold-r-normal--12-*-*-*-p-*-iso8859-1",
-		"6x13bold", "fixed", NULL
-	};
-	X.font = load_font(regular);
-	X.bold = load_font(bold);
-	if (!X.font) {
-		fprintf(stderr, "mspaint: no usable font\n");
-		exit(1);
-	}
-	if (!X.bold)
-		X.bold = X.font;
+	ui_font_init();
+	X.font = &ui_font_regular;
+	X.bold = &ui_font_bold;
 
 	X.wm_protocols = XInternAtom(X.dpy, "WM_PROTOCOLS", False);
 	X.wm_delete = XInternAtom(X.dpy, "WM_DELETE_WINDOW", False);
@@ -220,13 +194,21 @@ void ui_focus_rect(Drawable d, GC gc, int x, int y, int w, int h)
 	}
 }
 
-int ui_text_width(XFontStruct *f, const char *s)
+int ui_text_nwidth(const UiFont *f, const char *s, size_t n)
 {
-	return XTextWidth(f, s, (int)strlen(s));
+	int w = 0;
+	for (size_t i = 0; i < n && s[i]; i++)
+		w += f->adv[ui_glyph((unsigned char)s[i])];
+	return w;
+}
+
+int ui_text_width(const UiFont *f, const char *s)
+{
+	return ui_text_nwidth(f, s, strlen(s));
 }
 
 /* Width of a label whose '&' marks the mnemonic letter. */
-int ui_label_width(XFontStruct *f, const char *s)
+int ui_label_width(const UiFont *f, const char *s)
 {
 	char buf[256];
 	size_t n = 0;
@@ -238,14 +220,28 @@ int ui_label_width(XFontStruct *f, const char *s)
 }
 
 /* y is the top of the text line. */
-void ui_text(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s, uint32_t c)
+void ui_text(Drawable d, GC gc, const UiFont *f, int x, int y, const char *s, uint32_t c)
 {
-	XSetFont(X.dpy, gc, f->fid);
+	XRectangle r[256];
+	int n = 0;
 	XSetForeground(X.dpy, gc, pix(c));
-	XDrawString(X.dpy, d, gc, x, y + f->ascent, s, (int)strlen(s));
+	for (; *s; s++) {
+		int g = ui_glyph((unsigned char)*s);
+		for (int k = f->first[g]; k < f->first[g + 1]; k++) {
+			if (n == (int)(sizeof r / sizeof *r)) {
+				XFillRectangles(X.dpy, d, gc, r, n);
+				n = 0;
+			}
+			const UiRun *u = &f->runs[k];
+			r[n++] = (XRectangle){ (short)(x + u->x), (short)(y + u->y), u->w, 1 };
+		}
+		x += f->adv[g];
+	}
+	if (n)
+		XFillRectangles(X.dpy, d, gc, r, n);
 }
 
-void ui_label(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s,
+void ui_label(Drawable d, GC gc, const UiFont *f, int x, int y, const char *s,
               uint32_t c, int underline)
 {
 	char buf[256];
@@ -255,8 +251,8 @@ void ui_label(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s,
 		if (*s == '&' && s[1]) {
 			s++;
 			if (*s != '&') {
-				ux = XTextWidth(f, buf, (int)n);
-				uw = XTextWidth(f, s, 1);
+				ux = ui_text_nwidth(f, buf, n);
+				uw = ui_text_nwidth(f, s, 1);
 			}
 		}
 		buf[n++] = *s;
@@ -267,7 +263,7 @@ void ui_label(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s,
 		ui_hline(d, gc, x + ux, x + ux + uw - 1, y + f->ascent + 1, c);
 }
 
-void ui_label_disabled(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s)
+void ui_label_disabled(Drawable d, GC gc, const UiFont *f, int x, int y, const char *s)
 {
 	ui_label(d, gc, f, x + 1, y + 1, s, C_HILITE, 1);
 	ui_label(d, gc, f, x, y, s, C_SHADOW, 1);

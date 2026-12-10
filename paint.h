@@ -95,14 +95,30 @@ enum {
 	C_TITLE = 0x000080,
 };
 
+/* The built-in interface font (font.c). */
+typedef struct {
+	unsigned char x, y, w;
+} UiRun;
+
+typedef struct {
+	int ascent, descent;
+	unsigned char adv[96];
+	unsigned short first[97];
+	UiRun *runs;
+} UiFont;
+
+extern UiFont ui_font_regular, ui_font_bold;
+void ui_font_init(void);
+int ui_glyph(unsigned char c);
+
 typedef struct {
 	Display *dpy;
 	int screen;
 	Visual *visual;
 	int depth;
 	Colormap cmap;
-	XFontStruct *font;
-	XFontStruct *bold;
+	const UiFont *font;
+	const UiFont *bold;
 	Atom wm_protocols, wm_delete, clipboard, targets, utf8, incr;
 	Atom mime_png, mime_bmp, xa_atom, prop;
 } XCtx;
@@ -124,12 +140,13 @@ void ui_thin_sunken(Drawable d, GC gc, int x, int y, int w, int h);
 void ui_pressed(Drawable d, GC gc, int x, int y, int w, int h);
 void ui_dither(Drawable d, GC gc, int x, int y, int w, int h, uint32_t a, uint32_t b);
 void ui_focus_rect(Drawable d, GC gc, int x, int y, int w, int h);
-int ui_text_width(XFontStruct *f, const char *s);
-int ui_label_width(XFontStruct *f, const char *s);
-void ui_text(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s, uint32_t c);
-void ui_label(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s,
+int ui_text_nwidth(const UiFont *f, const char *s, size_t n);
+int ui_text_width(const UiFont *f, const char *s);
+int ui_label_width(const UiFont *f, const char *s);
+void ui_text(Drawable d, GC gc, const UiFont *f, int x, int y, const char *s, uint32_t c);
+void ui_label(Drawable d, GC gc, const UiFont *f, int x, int y, const char *s,
               uint32_t c, int underline);
-void ui_label_disabled(Drawable d, GC gc, XFontStruct *f, int x, int y, const char *s);
+void ui_label_disabled(Drawable d, GC gc, const UiFont *f, int x, int y, const char *s);
 void ui_icon(Drawable d, GC gc, int x, int y, const char *const *rows);
 void ui_icon_gray(Drawable d, GC gc, int x, int y, const char *const *rows);
 void ui_check(Drawable d, GC gc, int x, int y, uint32_t c);

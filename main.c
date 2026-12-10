@@ -18,6 +18,7 @@
 
 #define UNDO_LEVELS 3
 #define MENU_H 20
+#define MENU_X 0 /* left edge of the first menu bar item */
 #define FONTBAR_W 352
 #define FONTBAR_H 50
 #define TOOLBOX_W 56
@@ -652,7 +653,7 @@ static int sel_contains(int ix, int iy)
 
 static void load_text_font(void)
 {
-	if (A.tfont && A.tfont != X.font)
+	if (A.tfont)
 		XFreeFont(X.dpy, A.tfont);
 	A.tfont = NULL;
 	int pt = atoi(font_sizes[A.fsize]);
@@ -673,7 +674,11 @@ static void load_text_font(void)
 		A.tfont = XLoadQueryFont(X.dpy, pat);
 	}
 	if (!A.tfont)
-		A.tfont = X.font;
+		A.tfont = XLoadQueryFont(X.dpy, "fixed");
+	if (!A.tfont) {
+		fprintf(stderr, "mspaint: no usable font for the text tool\n");
+		exit(1);
+	}
 }
 
 static void find_families(void)
@@ -948,7 +953,7 @@ static void draw_menubar(void)
 {
 	Rect r = A.menubar_r;
 	ui_fill(A.back, A.gc, r.x, r.y, r.w, r.h, C_FACE);
-	int x = 6;
+	int x = MENU_X;
 	for (int i = 0; i < NMENUS; i++) {
 		int w = ui_label_width(X.font, menubar[i].label) + 12;
 		int open = A.npop && A.menu_top == i;
@@ -966,7 +971,7 @@ static int menubar_at(int x, int y, int *ix)
 {
 	if (y < 0 || y >= MENU_H)
 		return -1;
-	int px = 6;
+	int px = MENU_X;
 	for (int i = 0; i < NMENUS; i++) {
 		int w = ui_label_width(X.font, menubar[i].label) + 12;
 		if (x >= px && x < px + w) {
@@ -1302,7 +1307,7 @@ static void draw_status(void)
 	ui_thin_sunken(A.back, A.gc, p1, r.y + 2, pw, r.h - 3);
 	ui_thin_sunken(A.back, A.gc, p2, r.y + 2, pw, r.h - 3);
 	int ty = r.y + (r.h - ui_font_height()) / 2 + 1;
-	const char *msg = A.status_text ? A.status_text : "Ready";
+	const char *msg = A.status_text ? A.status_text : "For Help, click Help Topics on the Help Menu.";
 	XRectangle clip = { 4, (short)r.y, (unsigned short)(p1 > 10 ? p1 - 8 : 1), STATUS_H };
 	XSetClipRectangles(X.dpy, A.gc, 0, 0, &clip, 1, Unsorted);
 	ui_text(A.back, A.gc, X.font, 6, ty, msg, C_DARK);
@@ -2277,7 +2282,7 @@ static void open_popup(int level, const Menu *m, int x, int y)
 
 static void open_menu(int i, int kbd)
 {
-	int x = 6;
+	int x = MENU_X;
 	for (int k = 0; k < i; k++)
 		x += ui_label_width(X.font, menubar[k].label) + 12;
 	A.menu_top = i;
