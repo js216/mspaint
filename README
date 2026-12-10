@@ -15,8 +15,9 @@ Build it and open a picture:
     make
     ./mspaint picture.bmp
 
-Paint reads BMP files of every common depth and saves 24-bit BMP. Screenshots
-and other pictures on the clipboard paste in as PNG or BMP.
+Paint reads BMP files of every common depth and PNG files, and saves 24-bit
+BMP, or PNG when the file name ends in .png. Screenshots and other pictures on
+the clipboard paste in as PNG or BMP.
 
 
 Keyboard

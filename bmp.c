@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #include "paint.h"
 
@@ -187,7 +188,8 @@ int bmp_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 	return 0;
 }
 
-int bmp_load(const char *path, Image *out, char *err, size_t errlen)
+/* Reads a BMP or PNG file, told apart by its first bytes. */
+int img_load(const char *path, Image *out, char *err, size_t errlen)
 {
 	FILE *f = fopen(path, "rb");
 	if (!f) {
@@ -210,10 +212,12 @@ int bmp_load(const char *path, Image *out, char *err, size_t errlen)
 	}
 	fclose(f);
 	int r = -1;
-	if (n < 2 || buf[0] != 'B' || buf[1] != 'M')
-		snprintf(err, errlen, "%s\nis not a valid bitmap file.", path);
-	else
+	if (n >= 2 && buf[0] == 'B' && buf[1] == 'M')
 		r = bmp_decode(buf, n, out, err, errlen);
+	else if (n >= 8 && memcmp(buf, "\x89PNG\r\n\x1a\n", 8) == 0)
+		r = png_decode(buf, n, out, err, errlen);
+	else
+		snprintf(err, errlen, "%s\nis not a valid bitmap file.", path);
 	free(buf);
 	return r;
 }
@@ -251,10 +255,13 @@ uint8_t *bmp_encode(const Image *im, size_t *len)
 	return b;
 }
 
-int bmp_save(const char *path, const Image *im, char *err, size_t errlen)
+/* Writes a PNG file when the name ends in .png, a 24-bit BMP otherwise. */
+int img_save(const char *path, const Image *im, char *err, size_t errlen)
 {
 	size_t len;
-	uint8_t *b = bmp_encode(im, &len);
+	const char *dot = strrchr(path, '.');
+	int png = dot && !strchr(dot, '/') && !strcasecmp(dot, ".png");
+	uint8_t *b = png ? png_encode(im, &len) : bmp_encode(im, &len);
 	FILE *f = fopen(path, "wb");
 	int ok = f && fwrite(b, 1, len, f) == len;
 	if (f && fclose(f) != 0)

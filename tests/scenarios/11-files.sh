@@ -15,3 +15,13 @@ key ctrl+o; waitwin "Open"; d=$DLG; shot dlg-open "$d"
 typetext "sub/blue.bmp"; key Return; settle 0.4
 expect "title shows the opened file" sh -c "xdotool getwindowname $WID | grep -q '^blue.bmp - Paint\$'"
 shot open-blue
+# PNG files open from the command line's dialog, and save back as PNG.
+convert -size 40x20 xc:lime "PNG24:$OUT/files/green.png"
+key ctrl+o; waitwin "Open"; d=$DLG
+typetext "$OUT/files/green.png"; key Return; settle 0.4
+expect "title shows the opened PNG" sh -c "xdotool getwindowname $WID | grep -q '^green.png - Paint\$'"
+shot open-green
+key ctrl+s; settle 0.4
+f=$OUT/files/green.png
+expect "saved green.png is still a PNG" sh -c "[ \"\$(identify -format '%m %wx%h' '$f')\" = 'PNG 40x20' ]"
+expect "saved PNG keeps its pixels" sh -c "[ \"\$(convert '$f' -format '%[pixel:p{5,5}]' info:)\" = 'srgb(0,255,0)' ]"

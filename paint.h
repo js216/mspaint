@@ -63,10 +63,10 @@ Image img_stretch(const Image *src, int w, int h);
 Image img_skew(const Image *src, double hdeg, double vdeg, uint32_t bg);
 void img_invert(Image *im);
 
-/* ---- BMP files (bmp.c) ---- */
+/* ---- BMP and PNG files (bmp.c, png.c) ---- */
 
-int bmp_load(const char *path, Image *out, char *err, size_t errlen);
-int bmp_save(const char *path, const Image *im, char *err, size_t errlen);
+int img_load(const char *path, Image *out, char *err, size_t errlen);
+int img_save(const char *path, const Image *im, char *err, size_t errlen);
 uint8_t *bmp_encode(const Image *im, size_t *len);
 int bmp_decode(const uint8_t *data, size_t len, Image *out, char *err, size_t errlen);
 uint8_t *png_encode(const Image *im, size_t *len);

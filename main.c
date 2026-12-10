@@ -1812,7 +1812,7 @@ static int clip_fetch(Image *out)
 static int save_to(const char *path)
 {
 	char err[PATH_MAX + 128];
-	if (bmp_save(path, &A.img, err, sizeof err) != 0) {
+	if (img_save(path, &A.img, err, sizeof err) != 0) {
 		message(err);
 		return 0;
 	}
@@ -1869,7 +1869,7 @@ static int load_file(const char *path)
 {
 	Image im;
 	char err[PATH_MAX + 128];
-	if (bmp_load(path, &im, err, sizeof err) != 0) {
+	if (img_load(path, &im, err, sizeof err) != 0) {
 		message(err);
 		return 0;
 	}
@@ -2148,7 +2148,7 @@ static void do_cmd(int cmd)
 		if (dlg_file("Copy To", 2, p, sizeof p)) {
 			Image im = sel_image();
 			char err[PATH_MAX + 128];
-			if (bmp_save(p, &im, err, sizeof err) != 0)
+			if (img_save(p, &im, err, sizeof err) != 0)
 				message(err);
 			img_free(&im);
 		}
@@ -2159,7 +2159,7 @@ static void do_cmd(int cmd)
 		Image im;
 		char err[PATH_MAX + 128];
 		if (dlg_file("Paste From", 0, p, sizeof p)) {
-			if (bmp_load(p, &im, err, sizeof err) == 0)
+			if (img_load(p, &im, err, sizeof err) == 0)
 				paste_image(im);
 			else
 				message(err);

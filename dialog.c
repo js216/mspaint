@@ -1209,10 +1209,12 @@ struct file_state {
 	char dirtext[PATH_MAX + 16];
 };
 
-static int has_bmp_ext(const char *name)
+/* Saving lists bitmaps only; opening also lists PNG files. */
+static int has_picture_ext(const char *name, int saving)
 {
 	const char *dot = strrchr(name, '.');
-	return dot && (!strcasecmp(dot, ".bmp") || !strcasecmp(dot, ".dib"));
+	return dot && (!strcasecmp(dot, ".bmp") || !strcasecmp(dot, ".dib") ||
+	               (!saving && !strcasecmp(dot, ".png")));
 }
 
 static int cmp_entry(const void *a, const void *b)
@@ -1257,7 +1259,7 @@ static void load_dir(struct file_state *s)
 			if (stat(full, &st) != 0)
 				continue;
 			int isdir = S_ISDIR(st.st_mode);
-			if (!isdir && !has_bmp_ext(de->d_name))
+			if (!isdir && !has_picture_ext(de->d_name, s->saving))
 				continue;
 			if (n == cap) {
 				cap = cap ? cap * 2 : 16;
@@ -1428,7 +1430,8 @@ int dlg_file(const char *title, int saving, char *path, size_t pathlen)
 	add(&d, W_LABEL, 10, 216, 80, 14, "File &name:");
 	s.edit = add_edit(&d, 100, 212, 230, "", 0);
 	add(&d, W_LABEL, 10, 248, 90, 14, saving ? "Save as &type:" : "Files of &type:");
-	Widget *t = add_edit(&d, 100, 244, 230, "Bitmap Files (*.bmp)", WF_DISABLED);
+	Widget *t = add_edit(&d, 100, 244, 230,
+	                     saving ? "Bitmap Files (*.bmp)" : "Picture Files (*.bmp;*.png)", WF_DISABLED);
 	(void)t;
 	add_button(&d, 345, 211, saving ? "&Save" : "&Open", ID_OK, WF_DEFAULT);
 	add_button(&d, 345, 243, "Cancel", ID_CANCEL, 0);
