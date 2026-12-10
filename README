@@ -41,6 +41,8 @@ and colours (except while typing text):
     X            swap foreground and background colours
     D            black foreground, white background
 
+Ctrl+wheel zooms in and out about the mouse pointer, like Ctrl+= and Ctrl+-.
+
 
 Testing
 -------------------------

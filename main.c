@@ -76,7 +76,7 @@ enum {
 	CMD_NONE, CMD_NEW, CMD_OPEN, CMD_SAVE, CMD_SAVEAS, CMD_EXIT,
 	CMD_UNDO, CMD_REDO, CMD_CUT, CMD_COPY, CMD_PASTE, CMD_CLEARSEL, CMD_SELALL,
 	CMD_COPYTO, CMD_PASTEFROM,
-	CMD_VTOOLS, CMD_VCOLORS, CMD_VSTATUS, CMD_VTEXT, CMD_ZNORMAL, CMD_ZLARGE, CMD_ZCUSTOM,
+	CMD_VTOOLS, CMD_VCOLORS, CMD_VSTATUS, CMD_VTEXT, CMD_ZNORMAL, CMD_ZLARGE, CMD_ZIN, CMD_ZOUT, CMD_ZCUSTOM,
 	CMD_GRID, CMD_VIEWBMP,
 	CMD_FLIP, CMD_STRETCH, CMD_INVERT, CMD_ATTR, CMD_CLEARIMG, CMD_OPAQUE,
 	CMD_EDITCOLORS, CMD_HELP, CMD_ABOUT,
@@ -124,6 +124,8 @@ static const MenuItem edit_items[] = {
 static const MenuItem zoom_items[] = {
 	{ "&Normal Size", "Ctrl+PgUp", CMD_ZNORMAL, NULL, "Zooms the picture to 100%." },
 	{ "&Large Size", "Ctrl+PgDn", CMD_ZLARGE, NULL, "Zooms the picture to 400%." },
+	{ "Zoom &In", "Ctrl+=", CMD_ZIN, NULL, "Zooms the picture to the next larger size." },
+	{ "Zoom &Out", "Ctrl+-", CMD_ZOUT, NULL, "Zooms the picture to the next smaller size." },
 	{ "C&ustom...", "", CMD_ZCUSTOM, NULL, "Zooms the picture." },
 	{ NULL, NULL, 0, NULL, NULL },
 	{ "Show &Grid", "Ctrl+G", CMD_GRID, NULL, "Shows or hides the grid." },
@@ -411,6 +413,47 @@ static void set_zoom(int z, int ax, int ay)
 	A.scrollx = ax * z;
 	A.scrolly = ay * z;
 	layout();
+}
+
+static const int zoom_levels[] = { 1, 2, 4, 6, 8 };
+#define NZOOM NITEMS(zoom_levels)
+
+/* The next zoom level above (dir > 0) or below the current one. */
+static int zoom_next(int dir)
+{
+	if (dir > 0) {
+		for (int i = 0; i < NZOOM; i++)
+			if (zoom_levels[i] > A.zoom)
+				return zoom_levels[i];
+		return zoom_levels[NZOOM - 1];
+	}
+	for (int i = NZOOM - 1; i >= 0; i--)
+		if (zoom_levels[i] < A.zoom)
+			return zoom_levels[i];
+	return zoom_levels[0];
+}
+
+/* Zooms to z keeping the picture point under window position (sx, sy) in place. */
+static void zoom_at(int z, int sx, int sy)
+{
+	int ox, oy;
+	origin(&ox, &oy);
+	double ix = (double)(sx - ox) / A.zoom, iy = (double)(sy - oy) / A.zoom;
+	A.zoom = z;
+	layout();
+	A.scrollx = (int)lround(A.view.x + MARGIN + ix * z - sx);
+	A.scrolly = (int)lround(A.view.y + MARGIN + iy * z - sy);
+	layout();
+}
+
+/* Steps the zoom about the cursor when it is over the picture, else the view's centre. */
+static void zoom_step(int dir, int sx, int sy)
+{
+	if (!rect_has(A.view, sx, sy)) {
+		sx = A.view.x + A.view.w / 2;
+		sy = A.view.y + A.view.h / 2;
+	}
+	zoom_at(zoom_next(dir), sx, sy);
 }
 
 /* ---- undo ---- */
@@ -1511,6 +1554,8 @@ static int cmd_enabled(int cmd)
 	case CMD_COPYTO: return A.sel.active;
 	case CMD_PASTE: return A.clip.px != NULL || XGetSelectionOwner(X.dpy, X.clipboard) != None;
 	case CMD_GRID: return A.zoom >= 4;
+	case CMD_ZIN: return A.zoom < zoom_levels[NZOOM - 1];
+	case CMD_ZOUT: return A.zoom > zoom_levels[0];
 	}
 	return 1;
 }
@@ -2172,6 +2217,8 @@ static void do_cmd(int cmd)
 	case CMD_VTEXT: A.show_text = !A.show_text; break;
 	case CMD_ZNORMAL: set_zoom(1, A.scrollx / A.zoom, A.scrolly / A.zoom); break;
 	case CMD_ZLARGE: set_zoom(4, A.scrollx / A.zoom, A.scrolly / A.zoom); break;
+	case CMD_ZIN: zoom_step(1, -1, -1); break;
+	case CMD_ZOUT: zoom_step(-1, -1, -1); break;
 	case CMD_ZCUSTOM: {
 		int z = A.zoom;
 		if (dlg_zoom(&z))
@@ -2992,6 +3039,10 @@ static void on_press(XButtonEvent *e)
 			tool_cancel();
 		return;
 	}
+	if ((e->button == Button4 || e->button == Button5) && (e->state & ControlMask)) {
+		zoom_step(e->button == Button4 ? 1 : -1, e->x, e->y);
+		return;
+	}
 	if (e->button == Button4 || e->button == Button5 || e->button == 6 || e->button == 7) {
 		int d = (e->button == Button4 || e->button == 6) ? -48 : 48;
 		if (e->button >= 6 || (e->state & ShiftMask))
@@ -3306,6 +3357,11 @@ static void on_key(XKeyEvent *e)
 		case XK_e: do_cmd(CMD_ATTR); return;
 		case XK_Prior: do_cmd(CMD_ZNORMAL); return;
 		case XK_Next: do_cmd(CMD_ZLARGE); return;
+		case XK_equal:
+		case XK_plus:
+		case XK_KP_Add: do_cmd(CMD_ZIN); return;
+		case XK_minus:
+		case XK_KP_Subtract: do_cmd(CMD_ZOUT); return;
 		case XK_q: do_cmd(CMD_EXIT); return;
 		}
 		return;

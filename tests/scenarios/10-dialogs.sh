@@ -7,7 +7,7 @@ dialog ctrl+e "Attributes" dlg-attributes
 dialog ctrl+r "Flip and Rotate" dlg-flip
 dialog ctrl+w "Stretch and Skew" dlg-stretch
 dialog ctrl+n "Paint" dlg-save-prompt
-key alt+v Down Down Down Down Right Down Down Return
+key alt+v Down Down Down Down Right u
 waitwin "Custom Zoom"; d=$DLG; shot dlg-zoom "$d"; key Escape
 key alt+c Return; waitwin "Edit Colors"; d=$DLG; shot dlg-colors "$d"; key Escape
 key alt+h Up Return; waitwin "About Paint"; d=$DLG; shot dlg-about "$d"; key Escape
