@@ -216,6 +216,24 @@ static void test_png_bomb(void)
 	free(png);
 }
 
+/* An empty IDAT chunk, here before the one with the data, adds nothing. */
+static void test_png_empty_idat(void)
+{
+	Image a = noise(3, 2, 5), out = { 0, 0, NULL };
+	size_t len;
+	uint8_t *d = png_encode(&a, &len);
+	uint8_t *p = malloc(len + 12);
+	memcpy(p, d, 8 + 25);                 /* signature and IHDR */
+	uint8_t *o = chunk(p + 8 + 25, "IDAT", NULL, 0);
+	memcpy(o, d + 8 + 25, len - 8 - 25);  /* IDAT and IEND */
+	char err[256];
+	CHECK(png_decode(p, len + 12, &out, err, sizeof err) == 0 && same(&a, &out));
+	img_free(&out);
+	img_free(&a);
+	free(d);
+	free(p);
+}
+
 /* Something endless, or not a picture at all, is recognised from its first
  * bytes rather than read whole. */
 static void test_load_endless(void)
@@ -304,6 +322,7 @@ int main(void)
 	test_codecs();
 	test_bmp_headers();
 	test_png_bomb();
+	test_png_empty_idat();
 	test_load_endless();
 	test_transforms();
 	test_drawing();

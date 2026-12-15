@@ -366,7 +366,7 @@ int png_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 				trns_g = data[2] << 8 | data[3];
 				trns_b = data[4] << 8 | data[5];
 			}
-		} else if (!memcmp(type, "IDAT", 4)) {
+		} else if (!memcmp(type, "IDAT", 4) && n) {
 			if (zlen + n > zcap) {
 				zcap = (zlen + n) * 2;
 				uint8_t *nz = realloc(z, zcap);
