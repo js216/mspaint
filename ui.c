@@ -62,13 +62,22 @@ static void mask_info(unsigned long m, int *shift, int *bits)
 		(*bits)++;
 }
 
+/* An 8-bit channel value at `bits` bits: fewer on 16-bit displays, more on
+ * 30-bit ones. */
+static unsigned long chan_bits(uint32_t v, int bits)
+{
+	if (bits <= 8)
+		return v >> (8 - bits);
+	return ((unsigned long)v * ((1ul << bits) - 1) + 127) / 255;
+}
+
 unsigned long pix(uint32_t rgb)
 {
 	if (standard_masks)
 		return rgb;
-	unsigned long r = (rgb >> 16 & 0xFF) >> (8 - rbits);
-	unsigned long g = (rgb >> 8 & 0xFF) >> (8 - gbits);
-	unsigned long b = (rgb & 0xFF) >> (8 - bbits);
+	unsigned long r = chan_bits(rgb >> 16 & 0xFF, rbits);
+	unsigned long g = chan_bits(rgb >> 8 & 0xFF, gbits);
+	unsigned long b = chan_bits(rgb & 0xFF, bbits);
 	return r << rshift | g << gshift | b << bshift;
 }
 
