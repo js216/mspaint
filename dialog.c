@@ -807,10 +807,41 @@ static void init(Dialog *d, const char *title, int w, int h)
 
 /* ---- message box ---- */
 
-int dlg_message(const char *title, const char *text, int kind)
+/* Copies text with line breaks added so that no line is wider than max
+ * pixels, breaking after the last space or slash that fits if there is one
+ * (long paths in messages), else between characters. */
+static char *wrap_text(const char *text, int max)
+{
+	size_t n = strlen(text);
+	char *out = malloc(2 * n + 1);
+	if (!out)
+		abort();
+	size_t o = 0, line = 0, brk = 0;  /* line start and last break, in out */
+	for (size_t i = 0; i < n; i++) {
+		out[o++] = text[i];
+		if (text[i] == '\n') {
+			line = brk = o;
+			continue;
+		}
+		if (text[i] == ' ' || text[i] == '/')
+			brk = o;
+		if (o - line > 1 && ui_text_nwidth(X.font, out + line, o - line) > max) {
+			size_t at = brk > line ? brk : o - 1;  /* break before out[at] */
+			memmove(out + at + 1, out + at, o - at);
+			out[at] = '\n';
+			o++;
+			line = brk = at + 1;
+		}
+	}
+	out[o] = 0;
+	return out;
+}
+
+int dlg_message(const char *title, const char *msg, int kind)
 {
 	Dialog d;
 	int fh = ui_font_height();
+	char *text = wrap_text(msg, DisplayWidth(X.dpy, X.screen) * 5 / 8);
 	int tw = 0, lines = 0;
 	for (const char *s = text; *s;) {
 		const char *e = strchr(s, '\n');
@@ -842,6 +873,7 @@ int dlg_message(const char *title, const char *text, int kind)
 			add_button(&d, bx + 162, by, "Cancel", ID_CANCEL, 0);
 	}
 	int r = run(&d);
+	free(text);
 	if (r == ID_CANCEL && kind == MB_YESNO)
 		r = ID_NO;
 	return r;
