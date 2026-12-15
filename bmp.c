@@ -102,6 +102,8 @@ int bmp_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 		ncolors = rd32(d + base + 32);
 	}
 	int topdown = h < 0;
+	if (h == INT32_MIN)
+		return fail(err, errlen, "The bitmap has an unsupported size.");
 	if (topdown)
 		h = -h;
 	if (w <= 0 || h <= 0 || w > IMG_MAX || h > IMG_MAX)

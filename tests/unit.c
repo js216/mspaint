@@ -125,6 +125,10 @@ static void test_bmp_headers(void)
 	CHECK(bmp_decode(b, big, &im, err, sizeof err) != 0);
 	big = make_bmp(b, 1, IMG_MAX + 1, 24, 0, 0, NULL, 16);
 	CHECK(bmp_decode(b, big, &im, err, sizeof err) != 0);
+	/* The top-down marker is a negative height, and -INT32_MIN does not
+	 * exist. */
+	big = make_bmp(b, 1, INT32_MIN, 24, 0, 0, NULL, 16);
+	CHECK(bmp_decode(b, big, &im, err, sizeof err) != 0);
 	/* Bitfield masks with gaps keep every channel within 0..255. */
 	static const uint32_t gappy[3] = { 0xF00F, 0x0FF0, 0x0000 };
 	size_t len = make_bmp(b, 2, 2, 16, 3, 0, gappy, 8);

@@ -21,7 +21,7 @@ clean:
 
 SRCS = $(OBJS:.o=.c)
 LIBSRCS = draw.c bmp.c png.c
-SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer
+SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 
 tests/unit: tests/unit.c $(LIBSRCS) paint.h
 	$(CC) $(CFLAGS) $(SANFLAGS) -I. -o $@ tests/unit.c $(LIBSRCS) -lm
