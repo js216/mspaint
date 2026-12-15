@@ -3468,11 +3468,16 @@ static void on_key(XKeyEvent *e)
 		return;
 	}
 	if (ks == XK_Escape) {
-		if (A.poly_active)
-			poly_finish();
-		else if (A.curve_stage)
+		/* Esc cancels a drawing, as the help says, also between the
+		 * clicks of a polygon or curve. */
+		if (A.poly_active) {
+			A.poly_active = 0;
+			A.npoly = 0;
+			drop_undo();
+		} else if (A.curve_stage) {
 			A.curve_stage = 0;
-		else if (A.sel.active)
+			drop_undo();
+		} else if (A.sel.active)
 			sel_commit();
 		return;
 	}
