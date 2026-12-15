@@ -384,7 +384,7 @@ int png_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 		pos += 12 + n;
 	}
 	int channels = ctype == 0 ? 1 : ctype == 2 ? 3 : ctype == 3 ? 1 : ctype == 4 ? 2 : ctype == 6 ? 4 : 0;
-	if (!channels || !w || !h || w > 32768 || h > 32768 ||
+	if (!channels || !w || !h || w > IMG_MAX || h > IMG_MAX ||
 	    !(depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16) ||
 	    (ctype == 3 && depth == 16) || (ctype != 0 && ctype != 3 && depth < 8)) {
 		free(z);

@@ -104,7 +104,7 @@ int bmp_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 	int topdown = h < 0;
 	if (topdown)
 		h = -h;
-	if (w <= 0 || h <= 0 || w > 32768 || h > 32768)
+	if (w <= 0 || h <= 0 || w > IMG_MAX || h > IMG_MAX)
 		return fail(err, errlen, "The bitmap has an unsupported size.");
 	size_t palpos = base + hsz;
 	if (comp == 3 || comp == 6) {

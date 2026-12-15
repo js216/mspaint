@@ -528,6 +528,20 @@ Image img_stretch(const Image *src, int w, int h)
 	return im;
 }
 
+/* The size of a w x h picture stretched by sh and sv percent with
+ * img_stretch and then skewed with img_skew; in double, as it can be far
+ * beyond what an int holds. */
+void img_stretch_skew_size(int w, int h, int sh, int sv, double hdeg, double vdeg, double *nw,
+                           double *nh)
+{
+	double sw = floor((double)w * sh / 100), sht = floor((double)h * sv / 100);
+	if (sw < 1) sw = 1;
+	if (sht < 1) sht = 1;
+	double th = tan(hdeg * M_PI / 180.0), tv = tan(vdeg * M_PI / 180.0);
+	*nw = sw + ceil(fabs(th) * sht);
+	*nh = sht + ceil(fabs(tv) * *nw);
+}
+
 /* Horizontal skew shifts rows sideways (bottom row moves furthest), vertical
  * skew shifts columns downwards; the uncovered area is filled with `bg`. */
 Image img_skew(const Image *src, double hdeg, double vdeg, uint32_t bg)

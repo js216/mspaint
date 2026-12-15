@@ -66,6 +66,8 @@ Image img_flip_v(const Image *src);
 Image img_rotate(const Image *src, int quarter_turns);
 Image img_stretch(const Image *src, int w, int h);
 Image img_skew(const Image *src, double hdeg, double vdeg, uint32_t bg);
+void img_stretch_skew_size(int w, int h, int sh, int sv, double hdeg, double vdeg, double *nw,
+                           double *nh);
 void img_invert(Image *im);
 
 /* ---- BMP and PNG files (bmp.c, png.c) ---- */
@@ -178,7 +180,7 @@ int dlg_message(const char *title, const char *text, int kind);
 int dlg_file(const char *title, int saving, char *path, size_t pathlen);
 int dlg_attributes(int *w, int *h);
 int dlg_flip_rotate(int *op);
-int dlg_stretch_skew(int *sh, int *sv, int *kh, int *kv);
+int dlg_stretch_skew(int w, int h, int *sh, int *sv, int *kh, int *kv);
 int dlg_zoom(int *zoom);
 int dlg_edit_color(uint32_t *c, uint32_t *custom);
 void dlg_about(void);

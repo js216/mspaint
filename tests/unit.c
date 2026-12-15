@@ -120,6 +120,11 @@ static void test_bmp_headers(void)
 		size_t len = make_bmp(b, 7, 3, bpp, 0, 0, NULL, 12);
 		CHECK(bmp_decode(b, len, &im, err, sizeof err) != 0);
 	}
+	/* Nothing wider or higher than IMG_MAX opens. */
+	size_t big = make_bmp(b, IMG_MAX + 1, 1, 24, 0, 0, NULL, 16);
+	CHECK(bmp_decode(b, big, &im, err, sizeof err) != 0);
+	big = make_bmp(b, 1, IMG_MAX + 1, 24, 0, 0, NULL, 16);
+	CHECK(bmp_decode(b, big, &im, err, sizeof err) != 0);
 	/* Bitfield masks with gaps keep every channel within 0..255. */
 	static const uint32_t gappy[3] = { 0xF00F, 0x0FF0, 0x0000 };
 	size_t len = make_bmp(b, 2, 2, 16, 3, 0, gappy, 8);

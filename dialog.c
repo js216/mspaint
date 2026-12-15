@@ -895,8 +895,10 @@ static int attr_notify(Dialog *d, Widget *w, int ev)
 		return 1;
 	} else if (ev == EV_BUTTON && w->id == ID_OK) {
 		double a = parse_units(s->ew->buf, s->unit), b = parse_units(s->eh->buf, s->unit);
-		if (a < 1 || b < 1 || a > 16384 || b > 16384) {
-			dlg_message("Paint", "Please enter a width and height\nbetween 1 and 16384 pixels.", MB_OK);
+		if (a < 1 || b < 1 || lround(a) > IMG_MAX || lround(b) > IMG_MAX) {
+			char msg[96];
+			snprintf(msg, sizeof msg, "Please enter a width and height\nbetween 1 and %d pixels.", IMG_MAX);
+			dlg_message("Paint", msg, MB_OK);
 			return 1;
 		}
 		s->wpx = a;
@@ -986,10 +988,15 @@ int dlg_flip_rotate(int *op)
 
 /* ---- stretch and skew ---- */
 
+struct skew_state {
+	Widget *e[4];
+	int w, h;
+};
+
 static int skew_notify(Dialog *d, Widget *w, int ev)
 {
-	Widget **e = d->user;
-	(void)w;
+	struct skew_state *s = d->user;
+	Widget **e = s->e;
 	if (ev != EV_BUTTON || w->id != ID_OK)
 		return 0;
 	for (int i = 0; i < 4; i++) {
@@ -1003,16 +1010,27 @@ static int skew_notify(Dialog *d, Widget *w, int ev)
 			return 1;
 		}
 	}
+	double nw, nh;
+	img_stretch_skew_size(s->w, s->h, atoi(e[0]->buf), atoi(e[1]->buf), atoi(e[2]->buf),
+	                      atoi(e[3]->buf), &nw, &nh);
+	if (nw > IMG_MAX || nh > IMG_MAX) {
+		char msg[160];
+		snprintf(msg, sizeof msg, "The result would be %.0f x %.0f pixels.\n"
+		         "A picture can be at most %d pixels wide and high.", nw, nh, IMG_MAX);
+		dlg_message("Paint", msg, MB_OK);
+		return 1;
+	}
 	return 0;
 }
 
-int dlg_stretch_skew(int *sh, int *sv, int *kh, int *kv)
+int dlg_stretch_skew(int w, int h, int *sh, int *sv, int *kh, int *kv)
 {
 	Dialog d;
-	Widget *e[4];
+	struct skew_state s = { { NULL }, w, h };
+	Widget **e = s.e;
 	init(&d, "Stretch and Skew", 310, 210);
 	d.notify = skew_notify;
-	d.user = e;
+	d.user = &s;
 	add(&d, W_GROUP, 10, 8, 200, 92, "Stretch");
 	add(&d, W_LABEL, 24, 34, 80, 14, "&Horizontal:");
 	e[0] = add_edit(&d, 104, 30, 50, "100", WF_NUMERIC);

@@ -2023,7 +2023,8 @@ static void cmd_flip(void)
 static void cmd_stretch(void)
 {
 	int sh, sv, kh, kv;
-	if (!dlg_stretch_skew(&sh, &sv, &kh, &kv))
+	int w = A.sel.active ? A.sel.w : A.img.w, h = A.sel.active ? A.sel.h : A.img.h;
+	if (!dlg_stretch_skew(w, h, &sh, &sv, &kh, &kv))
 		return;
 	text_end();
 	if (A.sel.active) {
@@ -2868,6 +2869,8 @@ static void canvas_motion(int sx, int sy, unsigned state)
 		int w = floordiv(sx - ox + A.zoom / 2, A.zoom), h = floordiv(sy - oy + A.zoom / 2, A.zoom);
 		if (w < 1) w = 1;
 		if (h < 1) h = 1;
+		if (w > IMG_MAX) w = IMG_MAX;
+		if (h > IMG_MAX) h = IMG_MAX;
 		if (A.handle != 1)
 			A.canvas_w = w;
 		if (A.handle != 0)
