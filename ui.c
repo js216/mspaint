@@ -417,26 +417,33 @@ void ui_scrollbar(Drawable d, GC gc, Rect r, int vertical, int pos, int page, in
 	}
 }
 
+/* Draws w*h 0xRRGGBB pixels at (dx,dy). */
 void ui_put_rgb(Drawable d, GC gc, const uint32_t *px, int w, int h, int dx, int dy)
 {
 	if (w <= 0 || h <= 0)
 		return;
-	uint32_t *buf = (uint32_t *)px;
-	uint32_t *conv = NULL;
-	if (!standard_masks) {
-		conv = malloc((size_t)w * h * sizeof *conv);
-		if (!conv)
-			abort();
-		for (size_t i = 0; i < (size_t)w * h; i++)
-			conv[i] = (uint32_t)pix(px[i]);
-		buf = conv;
-	}
-	XImage *xi = XCreateImage(X.dpy, X.visual, X.depth, ZPixmap, 0, (char *)buf, w, h, 32,
-	                          w * 4);
-	if (xi) {
+	XImage *xi = XCreateImage(X.dpy, X.visual, X.depth, ZPixmap, 0, NULL, w, h, 32, 0);
+	if (!xi)
+		return;
+	static const uint16_t one = 1;
+	int host_order = *(const uint8_t *)&one ? LSBFirst : MSBFirst;
+	if (standard_masks && xi->bits_per_pixel == 32 && xi->byte_order == host_order &&
+	    xi->bytes_per_line == w * 4) {
+		/* The server takes our pixels as they are. */
+		xi->data = (char *)px;
 		XPutImage(X.dpy, d, gc, xi, 0, 0, dx, dy, w, h);
-		xi->data = NULL;
-		XDestroyImage(xi);
+	} else {
+		/* Other depths (16-bit displays) and byte orders: let Xlib pack
+		 * each pixel in the server's format. */
+		xi->data = malloc((size_t)xi->bytes_per_line * h);
+		if (!xi->data)
+			abort();
+		for (int y = 0; y < h; y++)
+			for (int x = 0; x < w; x++)
+				XPutPixel(xi, x, y, pix(px[(size_t)y * w + x]));
+		XPutImage(X.dpy, d, gc, xi, 0, 0, dx, dy, w, h);
+		free(xi->data);
 	}
-	free(conv);
+	xi->data = NULL;
+	XDestroyImage(xi);
 }
