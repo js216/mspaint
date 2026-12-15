@@ -12,8 +12,8 @@ typedef struct {
 	uint32_t bits;
 	int nbits;
 	uint8_t *out;
-	size_t outlen, outcap;
-	int err;
+	size_t outlen, outcap, limit;
+	int err, full;
 } Inflate;
 
 static int getbits(Inflate *s, int n)
@@ -32,14 +32,23 @@ static int getbits(Inflate *s, int n)
 	return v;
 }
 
+/* Appends a byte; at the output limit it stops the decoder by failing with
+ * `full` set, as everything the caller needs has been produced. */
 static int put(Inflate *s, uint8_t b)
 {
+	if (s->outlen == s->limit) {
+		s->full = 1;
+		return -1;
+	}
 	if (s->outlen == s->outcap) {
-		s->outcap = s->outcap ? s->outcap * 2 : 1 << 16;
-		uint8_t *n = realloc(s->out, s->outcap);
+		size_t cap = s->outcap ? s->outcap * 2 : 1 << 16;
+		if (cap > s->limit)
+			cap = s->limit;
+		uint8_t *n = realloc(s->out, cap);
 		if (!n)
 			return -1;
 		s->out = n;
+		s->outcap = cap;
 	}
 	s->out[s->outlen++] = b;
 	return 0;
@@ -193,8 +202,10 @@ static int block_dynamic(Inflate *s)
 	return codes(s, &lit, &dist);
 }
 
-/* Decompresses a zlib stream; returns a malloc'd buffer or NULL. */
-static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t *outlen)
+/* Decompresses a zlib stream, up to `limit` bytes of output (data past it
+ * is ignored, so a small stream cannot expand without bound); returns a
+ * malloc'd buffer or NULL. */
+static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t limit, size_t *outlen)
 {
 	if (len < 2 || (in[0] & 15) != 8 || ((in[0] << 8) | in[1]) % 31 != 0 || (in[1] & 0x20))
 		return NULL;
@@ -202,6 +213,7 @@ static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t *outlen)
 	memset(&s, 0, sizeof s);
 	s.in = in + 2;
 	s.inlen = len - 2;
+	s.limit = limit;
 	int last;
 	do {
 		last = getbits(&s, 1);
@@ -223,7 +235,7 @@ static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t *outlen)
 				s.err = 1;
 				break;
 			}
-			for (unsigned k = 0; k < n; k++)
+			for (unsigned k = 0; k < n && !s.err; k++)
 				if (put(&s, s.in[s.pos + k]))
 					s.err = 1;
 			s.pos += n;
@@ -238,7 +250,7 @@ static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t *outlen)
 		if (r)
 			s.err = 1;
 	} while (!last && !s.err);
-	if (s.err) {
+	if (s.err && !s.full) {
 		free(s.out);
 		return NULL;
 	}
@@ -378,18 +390,26 @@ int png_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 		free(z);
 		return fail(err, errlen, "The PNG image uses an unsupported format.");
 	}
+	static const int ax[7] = { 0, 4, 0, 2, 0, 1, 0 }, ay[7] = { 0, 0, 4, 0, 2, 0, 1 };
+	static const int dx[7] = { 8, 8, 4, 4, 2, 2, 1 }, dy[7] = { 8, 8, 8, 4, 4, 2, 2 };
+	int bits = channels * depth, bytes = bits / 8;
+	int passes = interlace ? 7 : 1;
+	size_t need = 0;
+	for (int p = 0; p < passes; p++) {
+		int x0 = interlace ? ax[p] : 0, y0 = interlace ? ay[p] : 0;
+		int sx = interlace ? dx[p] : 1, sy = interlace ? dy[p] : 1;
+		int pw = ((int)w - x0 + sx - 1) / sx, ph = ((int)h - y0 + sy - 1) / sy;
+		if (pw > 0 && ph > 0)
+			need += (((size_t)pw * bits + 7) / 8 + 1) * ph;
+	}
 	size_t rawlen;
-	uint8_t *raw = z ? zlib_inflate(z, zlen, &rawlen) : NULL;
+	uint8_t *raw = z ? zlib_inflate(z, zlen, need, &rawlen) : NULL;
 	free(z);
 	if (!raw)
 		return fail(err, errlen, "The PNG image data is damaged.");
 
-	static const int ax[7] = { 0, 4, 0, 2, 0, 1, 0 }, ay[7] = { 0, 0, 4, 0, 2, 0, 1 };
-	static const int dx[7] = { 8, 8, 4, 4, 2, 2, 1 }, dy[7] = { 8, 8, 8, 4, 4, 2, 2 };
-	int bits = channels * depth, bytes = bits / 8;
 	Image im = img_new((int)w, (int)h, 0xFFFFFF);
 	size_t off = 0;
-	int passes = interlace ? 7 : 1;
 	for (int p = 0; p < passes; p++) {
 		int x0 = interlace ? ax[p] : 0, y0 = interlace ? ay[p] : 0;
 		int sx = interlace ? dx[p] : 1, sy = interlace ? dy[p] : 1;

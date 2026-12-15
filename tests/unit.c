@@ -7,6 +7,14 @@
 
 static int failures;
 
+/* Allocations above 64 MB fail instead of succeeding, so a decoder that
+ * grows a buffer without bound shows up as a failed check. */
+const char *__asan_default_options(void);
+const char *__asan_default_options(void)
+{
+	return "allocator_may_return_null=1:max_allocation_size_mb=64";
+}
+
 #define CHECK(cond)                                                          \
 	do {                                                                     \
 		if (!(cond)) {                                                       \
@@ -135,6 +143,70 @@ static void test_bmp_headers(void)
 	}
 }
 
+struct bits {
+	uint8_t *p;
+	size_t n;
+	int nb;
+};
+
+/* Appends a Huffman code of `len` bits, most significant bit first. */
+static void put_code(struct bits *b, unsigned code, int len)
+{
+	for (int i = len - 1; i >= 0; i--) {
+		if (b->nb == 0)
+			b->p[b->n++] = 0;
+		b->p[b->n - 1] |= (uint8_t)((code >> i & 1) << b->nb);
+		b->nb = (b->nb + 1) & 7;
+	}
+}
+
+static uint8_t *chunk(uint8_t *o, const char *type, const uint8_t *data, size_t n)
+{
+	o[0] = n >> 24; o[1] = n >> 16; o[2] = n >> 8; o[3] = n;
+	memcpy(o + 4, type, 4);
+	if (n)
+		memcpy(o + 8, data, n);
+	memset(o + 8 + n, 0, 4);
+	return o + 12 + n;
+}
+
+static void test_png_bomb(void)
+{
+	/* A 1x1 RGB picture needs 4 bytes of image data; this stream holds
+	 * a zero and then 800,000 copies of 258 bytes, about 200 MB. */
+	size_t copies = 800000;
+	uint8_t *z = malloc(copies * 2 + 64);
+	struct bits b = { z, 0, 0 };
+	z[b.n++] = 0x78;
+	z[b.n++] = 0x01;
+	put_code(&b, 1, 1);               /* last block */
+	put_code(&b, 1, 1);               /* fixed Huffman codes, type 1, */
+	put_code(&b, 0, 1);               /* sent low bit first */
+	put_code(&b, 0x30, 8);            /* literal 0 */
+	for (size_t i = 0; i < copies; i++) {
+		put_code(&b, 0xC5, 8);        /* length 258 */
+		put_code(&b, 0, 5);           /* distance 1 */
+	}
+	put_code(&b, 0, 7);               /* end of block */
+	memset(z + b.n, 0, 4);            /* Adler-32, not checked */
+	size_t zlen = b.n + 4;
+	uint8_t *png = malloc(zlen + 64);
+	memcpy(png, "\x89PNG\r\n\x1a\n", 8);
+	static const uint8_t ihdr[13] = { 0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0 };
+	uint8_t *o = chunk(png + 8, "IHDR", ihdr, 13);
+	o = chunk(o, "IDAT", z, zlen);
+	o = chunk(o, "IEND", NULL, 0);
+	char err[256];
+	Image im = { 0, 0, NULL };
+	CHECK(png_decode(png, (size_t)(o - png), &im, err, sizeof err) == 0);
+	if (im.px) {
+		CHECK(im.w == 1 && im.h == 1 && im.px[0] == 0);
+		img_free(&im);
+	}
+	free(z);
+	free(png);
+}
+
 static void test_transforms(void)
 {
 	Image a = noise(13, 5, 3);
@@ -213,6 +285,7 @@ int main(void)
 {
 	test_codecs();
 	test_bmp_headers();
+	test_png_bomb();
 	test_transforms();
 	test_drawing();
 	if (failures) {
