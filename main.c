@@ -3110,6 +3110,13 @@ static void canvas_press(XButtonEvent *e)
 	}
 }
 
+/* A drag that draws along the pointer's path. */
+static int freehand_stroke(void)
+{
+	return A.drag == DRAG_TOOL && (A.tool == T_PENCIL || A.tool == T_BRUSH || A.tool == T_ERASER ||
+	                               A.tool == T_AIRBRUSH || A.tool == T_FREESEL);
+}
+
 static void canvas_motion(int sx, int sy, unsigned state)
 {
 	int ix, iy;
@@ -3770,8 +3777,11 @@ static void handle(XEvent *ev)
 		on_release(&ev->xbutton);
 		break;
 	case MotionNotify: {
+		/* Motion piled up while Paint was busy is skipped to the latest,
+		 * except in a freehand stroke, which must pass through every
+		 * point or it cuts corners. */
 		XEvent next;
-		while (XPending(X.dpy)) {
+		while (!freehand_stroke() && XPending(X.dpy)) {
 			XPeekEvent(X.dpy, &next);
 			if (next.type != MotionNotify || next.xmotion.window != A.win)
 				break;
