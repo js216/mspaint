@@ -91,6 +91,14 @@ static int take_focus(Window w)
 	return 1;
 }
 
+/* The number in an edit box, clamped to lo..hi. Unlike atoi, a number too
+ * big for an int is defined: it is clamped too. */
+static long edit_value(const Widget *w, long lo, long hi)
+{
+	long v = strtol(w->buf, NULL, 10);
+	return v < lo ? lo : v > hi ? hi : v;
+}
+
 static Widget *add(Dialog *d, int type, int x, int y, int w, int h, const char *text)
 {
 	Widget *wd = &d->ws[d->n++];
@@ -871,7 +879,7 @@ static void fmt_units(char *buf, size_t n, double px, int unit)
 
 static double parse_units(const char *s, int unit)
 {
-	double v = atof(s);
+	double v = strtod(s, NULL);
 	return unit == 2 ? v : unit == 0 ? v * 96.0 : v / 2.54 * 96.0;
 }
 
@@ -895,7 +903,7 @@ static int attr_notify(Dialog *d, Widget *w, int ev)
 		return 1;
 	} else if (ev == EV_BUTTON && w->id == ID_OK) {
 		double a = parse_units(s->ew->buf, s->unit), b = parse_units(s->eh->buf, s->unit);
-		if (a < 1 || b < 1 || lround(a) > IMG_MAX || lround(b) > IMG_MAX) {
+		if (!(a >= 1 && b >= 1 && a < IMG_MAX + 0.5 && b < IMG_MAX + 0.5)) {
 			char msg[96];
 			snprintf(msg, sizeof msg, "Please enter a width and height\nbetween 1 and %d pixels.", IMG_MAX);
 			dlg_message("Paint", msg, MB_OK);
@@ -999,20 +1007,21 @@ static int skew_notify(Dialog *d, Widget *w, int ev)
 	Widget **e = s->e;
 	if (ev != EV_BUTTON || w->id != ID_OK)
 		return 0;
+	int v[4];
+	for (int i = 0; i < 4; i++)
+		v[i] = (int)edit_value(e[i], -1000000, 1000000);
 	for (int i = 0; i < 4; i++) {
-		int v = atoi(e[i]->buf);
-		if (i < 2 && (v < 1 || v > 500)) {
+		if (i < 2 && (v[i] < 1 || v[i] > 500)) {
 			dlg_message("Paint", "Please enter a stretch between 1 and 500 percent.", MB_OK);
 			return 1;
 		}
-		if (i >= 2 && (v < -89 || v > 89)) {
+		if (i >= 2 && (v[i] < -89 || v[i] > 89)) {
 			dlg_message("Paint", "Please enter a skew between -89 and 89 degrees.", MB_OK);
 			return 1;
 		}
 	}
 	double nw, nh;
-	img_stretch_skew_size(s->w, s->h, atoi(e[0]->buf), atoi(e[1]->buf), atoi(e[2]->buf),
-	                      atoi(e[3]->buf), &nw, &nh);
+	img_stretch_skew_size(s->w, s->h, v[0], v[1], v[2], v[3], &nw, &nh);
 	if (nw > IMG_MAX || nh > IMG_MAX) {
 		char msg[160];
 		snprintf(msg, sizeof msg, "The result would be %.0f x %.0f pixels.\n"
@@ -1050,10 +1059,10 @@ int dlg_stretch_skew(int w, int h, int *sh, int *sv, int *kh, int *kv)
 	d.focus = 2;
 	if (run(&d) != ID_OK)
 		return 0;
-	*sh = atoi(e[0]->buf);
-	*sv = atoi(e[1]->buf);
-	*kh = atoi(e[2]->buf);
-	*kv = atoi(e[3]->buf);
+	*sh = (int)edit_value(e[0], 1, 500);
+	*sv = (int)edit_value(e[1], 1, 500);
+	*kh = (int)edit_value(e[2], -89, 89);
+	*kv = (int)edit_value(e[3], -89, 89);
 	return 1;
 }
 
@@ -1161,11 +1170,9 @@ static int color_notify(Dialog *d, Widget *w, int ev)
 	if (ev == EV_CHANGED && w->type == W_EDIT) {
 		uint32_t c = 0;
 		for (int i = 0; i < 3; i++) {
-			int v = atoi(s->e[i]->buf);
-			if (v > 255) {
-				v = 255;
+			int v = (int)edit_value(s->e[i], 0, 255);
+			if (v == 255 && strcmp(s->e[i]->buf, "255") != 0)
 				snprintf(s->e[i]->buf, sizeof s->e[i]->buf, "255");
-			}
 			c |= (uint32_t)v << (16 - 8 * i);
 		}
 		s->c = c;
