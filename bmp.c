@@ -11,6 +11,8 @@ static uint32_t rd32(const uint8_t *p) { return p[0] | p[1] << 8 | p[2] << 16 | 
 static void wr16(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; }
 static void wr32(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; p[2] = v >> 16; p[3] = v >> 24; }
 
+#define BMP_RLE_RATIO 1024
+
 static int fail(char *err, size_t n, const char *msg)
 {
 	snprintf(err, n, "%s", msg);
@@ -148,6 +150,18 @@ int bmp_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 	size_t off = base ? rd32(d + 10) : palpos + (bpp <= 8 ? (size_t)ncolors * palsz : 0);
 	if (off >= len)
 		return fail(err, errlen, "The bitmap contains no pixel data.");
+	/* What the header claims must be in the file before the picture is
+	 * allocated, or a few bytes could ask for a gigabyte. */
+	size_t stride = (((size_t)w * bpp + 31) / 32) * 4, rowbytes = ((size_t)w * bpp + 7) / 8;
+	if (comp == 1 || comp == 2) {
+		/* A run gives at most 255 pixels for 2 bytes. Line ends and jumps
+		 * can leave more out, but no encoder writes a stream a thousand
+		 * times smaller than its picture. */
+		if ((uint64_t)w * h > (uint64_t)(len - off) * BMP_RLE_RATIO)
+			return fail(err, errlen, "The compressed bitmap data is damaged.");
+	} else if (len - off < stride * (h - 1) + rowbytes) {
+		return fail(err, errlen, "The bitmap file is cut short.");
+	}
 
 	Image im = img_new(w, h, 0xFFFFFF);
 	if (!im.px)
@@ -168,12 +182,8 @@ int bmp_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 				im.px[(size_t)(topdown ? y : h - 1 - y) * w + x] = pal[idx[(size_t)y * w + x]];
 		free(idx);
 	} else {
-		size_t stride = (((size_t)w * bpp + 31) / 32) * 4;
 		for (int y = 0; y < h; y++) {
-			size_t ro = off + (size_t)y * stride;
-			if (ro + ((size_t)w * bpp + 7) / 8 > len)
-				break;
-			const uint8_t *r = d + ro;
+			const uint8_t *r = d + off + (size_t)y * stride;
 			uint32_t *dst = im.px + (size_t)(topdown ? y : h - 1 - y) * w;
 			for (int x = 0; x < w; x++) {
 				uint32_t c;

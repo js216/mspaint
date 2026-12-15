@@ -340,11 +340,63 @@ static void test_out_of_memory(void)
 	int tri[6] = { 0, 0, 9000, 0, 0, 9000 };
 	CHECK(polygon_mask(tri, 3, 0, 0, 9000, 9000) == NULL);
 	char err[256];
-	uint8_t b[64];
+	static uint8_t b[54 + 32768];
 	Image im;
-	size_t len = make_bmp(b, 8192, 4096, 24, 0, 0, NULL, 1);
+	/* 32 KB of RLE may stand for 8192 x 4096 pixels: 128 MB */
+	size_t len = make_bmp(b, 8192, 4096, 8, 1, 0, NULL, 32768);
 	CHECK(bmp_decode(b, len, &im, err, sizeof err) != 0 &&
 	      !strncmp(err, NOMEM_MSG, strlen(NOMEM_MSG)));
+}
+
+/* Tiny files that claim the largest picture are refused before it is
+ * allocated: an attempt would fail here (see main) with a message about
+ * memory. They used to allocate up to a gigabyte. */
+static void test_tiny_claims(void)
+{
+	char err[256];
+	uint8_t b[128];
+	Image im;
+	size_t len = make_bmp(b, IMG_MAX, IMG_MAX, 24, 0, 0, NULL, 4);
+	CHECK(bmp_decode(b, len, &im, err, sizeof err) != 0 &&
+	      strncmp(err, NOMEM_MSG, strlen(NOMEM_MSG)) != 0);
+	/* 2 x 2 at 24 bits: rows of 6 bytes padded to 8, and the last row's
+	 * padding may be left out, but not a byte of its pixels */
+	len = make_bmp(b, 2, 2, 24, 0, 0, NULL, 14);
+	im.px = NULL;
+	CHECK(bmp_decode(b, len, &im, err, sizeof err) == 0);
+	img_free(&im);
+	CHECK(bmp_decode(b, len - 1, &im, err, sizeof err) != 0);
+	len = make_bmp(b, IMG_MAX, IMG_MAX, 8, 1, 0, NULL, 4);
+	b[54] = 0;  /* end of bitmap */
+	b[55] = 1;
+	CHECK(bmp_decode(b, len, &im, err, sizeof err) != 0 &&
+	      strncmp(err, NOMEM_MSG, strlen(NOMEM_MSG)) != 0);
+	/* a PNG of IMG_MAX x IMG_MAX whose data is one stored block of 4 bytes */
+	uint8_t p[128], *o = p;
+	memcpy(o, "\x89PNG\r\n\x1a\n", 8);
+	uint8_t ihdr[13] = { 0, 0, IMG_MAX >> 8, 0, 0, 0, IMG_MAX >> 8, 0, 8, 2, 0, 0, 0 };
+	o = chunk(o + 8, "IHDR", ihdr, 13);
+	static const uint8_t z[] = { 0x78, 0x01, 1, 4, 0, 0xFB, 0xFF, 0, 0, 0, 0, 0, 0x04, 0, 0x01 };
+	o = chunk(o, "IDAT", z, sizeof z);
+	o = chunk(o, "IEND", NULL, 0);
+	CHECK(png_decode(p, (size_t)(o - p), &im, err, sizeof err) != 0 &&
+	      strncmp(err, NOMEM_MSG, strlen(NOMEM_MSG)) != 0);
+	/* 8192 x 8192 needs 192 MB of rows, which 1 MB of zeros (a run of
+	 * 8 zero rows here) cannot pass for: refused before 256 MB of
+	 * picture is allocated */
+	static uint8_t big[(1 << 20) + 256], zz[1 << 20];
+	o = big;
+	memcpy(o, "\x89PNG\r\n\x1a\n", 8);
+	ihdr[2] = ihdr[6] = 8192 >> 8;
+	o = chunk(o + 8, "IHDR", ihdr, 13);
+	zz[0] = 0x78;
+	zz[1] = 0x01;
+	zz[2] = 1;  /* one final stored block of 65535 zeros, then junk */
+	zz[3] = zz[4] = 0xFF;
+	o = chunk(o, "IDAT", zz, sizeof zz);
+	o = chunk(o, "IEND", NULL, 0);
+	CHECK(png_decode(big, (size_t)(o - big), &im, err, sizeof err) != 0 &&
+	      strncmp(err, NOMEM_MSG, strlen(NOMEM_MSG)) != 0);
 }
 
 int main(void)
@@ -359,6 +411,7 @@ int main(void)
 	test_transforms();
 	test_drawing();
 	test_out_of_memory();
+	test_tiny_claims();
 	if (failures) {
 		printf("unit: %d check(s) failed\n", failures);
 		return 1;

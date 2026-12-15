@@ -411,12 +411,23 @@ int png_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 		if (pw > 0 && ph > 0)
 			need += (((size_t)pw * bits + 7) / 8 + 1) * ph;
 	}
+	/* Deflate packs at most 1032 bytes into one, so data too short for the
+	 * picture is refused before anything is decompressed or allocated. */
+	if (need / 1032 > zlen) {
+		free(z);
+		return fail(err, errlen, "The PNG image data is damaged.");
+	}
 	size_t rawlen;
 	int nomem = 0;
 	uint8_t *raw = z ? zlib_inflate(z, zlen, need, &rawlen, &nomem) : NULL;
 	free(z);
 	if (!raw)
 		return fail(err, errlen, nomem ? NOMEM : "The PNG image data is damaged.");
+	/* Only data that fills every row earns the picture its memory. */
+	if (rawlen < need) {
+		free(raw);
+		return fail(err, errlen, "The PNG image data is damaged.");
+	}
 
 	Image im = img_new((int)w, (int)h, 0xFFFFFF);
 	if (!im.px) {
