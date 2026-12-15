@@ -198,10 +198,10 @@ static void draw_widget(Dialog *d, Widget *w, int idx)
 		int tx = w->x + 4, ty = w->y + (w->h - fh) / 2;
 		const char *s = w->buf;
 		int tw = ui_text_width(X.font, s);
-		while (tw > w->w - 10 && *s) {
-			s++;
-			tw = ui_text_width(X.font, s);
-		}
+		/* Show the end of a text too long for the box; one pass, as
+		 * measuring each tail anew made long names quadratic to type. */
+		while (tw > w->w - 10 && *s)
+			tw -= ui_text_nwidth(X.font, s++, 1);
 		if (focused && w->selall && *s) {
 			ui_fill(p, gc, tx, ty, tw, fh, C_SELBG);
 			ui_text(p, gc, X.font, tx, ty, s, C_SELFG);
