@@ -81,6 +81,26 @@ shot() {
 	check_png "$1"
 }
 
+# shot_wait NAME SECONDS: like shot, for a window still busy with input it
+# was sent: captures until the picture matches ref/NAME.png, for at most
+# SECONDS. A new reference is captured after the whole SECONDS, as there
+# is nothing to tell a finished picture by.
+shot_wait() {
+	xdotool mousemove --sync 1000 740
+	end=$(($(date +%s) + $2))
+	if [ "${UPDATE:-0}" = 1 ] || [ ! -f "ref/$1.png" ]; then
+		sleep "$2"
+	else
+		while :; do
+			settle 0.25
+			import -window "$WID" "$OUT/$1.png"
+			[ "$(compare -metric AE "ref/$1.png" "$OUT/$1.png" null: 2>&1)" = 0 ] && break
+			[ "$(date +%s)" -lt "$end" ] || break
+		done
+	fi
+	shot "$1"
+}
+
 check_png() {
 	if [ "${UPDATE:-0}" = 1 ] || [ ! -f "ref/$1.png" ]; then
 		cp "$OUT/$1.png" "ref/$1.png"
