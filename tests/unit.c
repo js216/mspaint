@@ -71,6 +71,70 @@ static void test_codecs(void)
 	CHECK(png_decode((const uint8_t *)"\x89PNG\r\n\x1a\n", 8, &junk, err, sizeof err) != 0);
 }
 
+static void put16(uint8_t *p, uint32_t v) { p[0] = v; p[1] = v >> 8; }
+static void put32(uint8_t *p, uint32_t v) { put16(p, v); put16(p + 2, v >> 16); }
+
+/* A BMP of w x h pixels with a 40-byte header, three bitfield masks after it
+ * when comp is 3, then `data` bytes of 0xFF as pixel data. Returns its size. */
+static size_t make_bmp(uint8_t *b, int w, int h, int bpp, int comp, uint32_t ncolors,
+                       const uint32_t *masks, size_t data)
+{
+	size_t off = 54 + (comp == 3 ? 12 : 0);
+	memset(b, 0, off);
+	b[0] = 'B';
+	b[1] = 'M';
+	put32(b + 2, (uint32_t)(off + data));
+	put32(b + 10, (uint32_t)off);
+	put32(b + 14, 40);
+	put32(b + 18, (uint32_t)w);
+	put32(b + 22, (uint32_t)h);
+	put16(b + 26, 1);
+	put16(b + 28, (uint32_t)bpp);
+	put32(b + 30, (uint32_t)comp);
+	put32(b + 46, ncolors);
+	if (comp == 3)
+		for (int i = 0; i < 3; i++)
+			put32(b + 54 + 4 * i, masks[i]);
+	memset(b + off, 0xFF, data);
+	return off + data;
+}
+
+static void test_bmp_headers(void)
+{
+	char err[256];
+	uint8_t b[256];
+	Image im;
+	/* Depths other than 1, 2, 4, 8, 16, 24 and 32 bits are refused, not read
+	 * past the end of each row. */
+	for (int bpp = 0; bpp <= 33; bpp++) {
+		if (bpp == 1 || bpp == 2 || bpp == 4 || bpp == 8 || bpp == 16 || bpp == 24 || bpp == 32)
+			continue;
+		size_t len = make_bmp(b, 7, 3, bpp, 0, 0, NULL, 12);
+		CHECK(bmp_decode(b, len, &im, err, sizeof err) != 0);
+	}
+	/* Bitfield masks with gaps keep every channel within 0..255. */
+	static const uint32_t gappy[3] = { 0xF00F, 0x0FF0, 0x0000 };
+	size_t len = make_bmp(b, 2, 2, 16, 3, 0, gappy, 8);
+	im.px = NULL;
+	CHECK(bmp_decode(b, len, &im, err, sizeof err) == 0);
+	if (im.px) {
+		CHECK(im.px[0] == 0xFFFF00);
+		img_free(&im);
+	}
+	/* A headerless bitmap (as on the clipboard) with a colour count beyond
+	 * 2^bpp still finds its pixels after the two palette entries; the
+	 * count's 0x40000001 * 4 bytes would wrap to 4 in 32 bits. */
+	len = make_bmp(b, 1, 1, 1, 0, 0x40000001u, NULL, 12);
+	memset(b + 54, 0x00, 4);  /* entry 0: black */
+	memset(b + 62, 0x00, 4);  /* the one row: index 0 */
+	im.px = NULL;
+	CHECK(bmp_decode(b + 14, len - 14, &im, err, sizeof err) == 0);
+	if (im.px) {
+		CHECK(im.px[0] == 0x000000);
+		img_free(&im);
+	}
+}
+
 static void test_transforms(void)
 {
 	Image a = noise(13, 5, 3);
@@ -148,6 +212,7 @@ static void test_drawing(void)
 int main(void)
 {
 	test_codecs();
+	test_bmp_headers();
 	test_transforms();
 	test_drawing();
 	if (failures) {

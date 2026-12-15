@@ -27,7 +27,9 @@ static uint32_t chan(uint32_t v, uint32_t mask)
 		shift++;
 	while (shift + bits < 32 && mask >> (shift + bits) & 1)
 		bits++;
-	uint32_t x = (v & mask) >> shift, max = (bits >= 32) ? 0xFFFFFFFFu : (1u << bits) - 1;
+	/* Only the lowest run of set bits counts: a mask with gaps would
+	 * otherwise give values above 255 that spill into the next channel. */
+	uint32_t max = (bits >= 32) ? 0xFFFFFFFFu : (1u << bits) - 1, x = v >> shift & max;
 	return (uint32_t)((uint64_t)x * 255 / max);
 }
 
@@ -126,22 +128,22 @@ int bmp_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 		masks[2] = 0x0000FF;
 	}
 	uint32_t pal[256] = { 0 };
+	if (bpp != 1 && bpp != 2 && bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+		return fail(err, errlen, "The bitmap has an unsupported colour depth.");
 	if (bpp <= 8) {
-		uint32_t n = ncolors ? ncolors : 1u << bpp;
-		if (n > 256)
-			n = 256;
-		for (uint32_t i = 0; i < n; i++) {
+		/* A palette never has more than 2^bpp entries. */
+		if (!ncolors || ncolors > 1u << bpp)
+			ncolors = 1u << bpp;
+		for (uint32_t i = 0; i < ncolors; i++) {
 			size_t q = palpos + i * palsz;
 			if (q + 3 > len)
 				break;
 			pal[i] = d[q + 2] << 16 | d[q + 1] << 8 | d[q];
 		}
-	} else if (bpp != 16 && bpp != 24 && bpp != 32) {
-		return fail(err, errlen, "The bitmap has an unsupported colour depth.");
 	}
 	if (comp != 0 && comp != 1 && comp != 2 && comp != 3 && comp != 6)
 		return fail(err, errlen, "The bitmap uses an unsupported compression.");
-	size_t off = base ? rd32(d + 10) : palpos + (bpp <= 8 ? (ncolors ? ncolors : 1u << bpp) * palsz : 0);
+	size_t off = base ? rd32(d + 10) : palpos + (bpp <= 8 ? (size_t)ncolors * palsz : 0);
 	if (off >= len)
 		return fail(err, errlen, "The bitmap contains no pixel data.");
 
