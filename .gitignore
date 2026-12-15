@@ -3,5 +3,6 @@
 gmon.out
 tests/unit
 tests/imgdump
+tests/xgone
 tests/mspaint-asan
 tests/out/
