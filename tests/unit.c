@@ -207,6 +207,15 @@ static void test_png_bomb(void)
 	free(png);
 }
 
+/* Something endless, or not a picture at all, is recognised from its first
+ * bytes rather than read whole. */
+static void test_load_endless(void)
+{
+	char err[256];
+	Image im = { 0, 0, NULL };
+	CHECK(img_load("/dev/zero", &im, err, sizeof err) != 0);
+}
+
 static void test_transforms(void)
 {
 	Image a = noise(13, 5, 3);
@@ -286,6 +295,7 @@ int main(void)
 	test_codecs();
 	test_bmp_headers();
 	test_png_bomb();
+	test_load_endless();
 	test_transforms();
 	test_drawing();
 	if (failures) {

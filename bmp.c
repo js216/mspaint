@@ -202,24 +202,40 @@ int img_load(const char *path, Image *out, char *err, size_t errlen)
 	uint8_t *buf = malloc(cap);
 	if (!buf)
 		abort();
-	size_t got;
-	while ((got = fread(buf + n, 1, cap - n, f)) > 0) {
-		n += got;
+	/* Tell the format from the first bytes, so that something that is not a
+	 * picture (a device, a pipe, a huge file) is not read whole first. */
+	size_t got = fread(buf, 1, 8, f);
+	n = got;
+	int bmp = n >= 2 && buf[0] == 'B' && buf[1] == 'M';
+	int png = n == 8 && memcmp(buf, "\x89PNG\r\n\x1a\n", 8) == 0;
+	int r = -1;
+	if (!bmp && !png) {
+		if (ferror(f))
+			snprintf(err, errlen, "Cannot read %s:\n%s", path, strerror(errno));
+		else
+			snprintf(err, errlen, "%s\nis not a valid bitmap file.", path);
+		fclose(f);
+		free(buf);
+		return -1;
+	}
+	while (got > 0 && n < IMG_FILE_MAX) {
 		if (n == cap) {
 			cap *= 2;
 			buf = realloc(buf, cap);
 			if (!buf)
 				abort();
 		}
+		got = fread(buf + n, 1, cap - n, f);
+		n += got;
+	}
+	if (ferror(f)) {
+		snprintf(err, errlen, "Cannot read %s:\n%s", path, strerror(errno));
+	} else if (n >= IMG_FILE_MAX) {
+		snprintf(err, errlen, "%s\nis too large to open.", path);
+	} else {
+		r = bmp ? bmp_decode(buf, n, out, err, errlen) : png_decode(buf, n, out, err, errlen);
 	}
 	fclose(f);
-	int r = -1;
-	if (n >= 2 && buf[0] == 'B' && buf[1] == 'M')
-		r = bmp_decode(buf, n, out, err, errlen);
-	else if (n >= 8 && memcmp(buf, "\x89PNG\r\n\x1a\n", 8) == 0)
-		r = png_decode(buf, n, out, err, errlen);
-	else
-		snprintf(err, errlen, "%s\nis not a valid bitmap file.", path);
 	free(buf);
 	return r;
 }

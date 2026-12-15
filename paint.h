@@ -12,6 +12,11 @@ typedef struct {
 	uint32_t *px;
 } Image;
 
+/* The largest picture width or height Paint makes or opens, and the
+ * largest file it reads: room for such a picture in any format. */
+#define IMG_MAX 16384
+#define IMG_FILE_MAX ((size_t)IMG_MAX * IMG_MAX * 8 + ((size_t)1 << 20))
+
 Image img_new(int w, int h, uint32_t fill);
 Image img_dup(const Image *src);
 void img_free(Image *im);
