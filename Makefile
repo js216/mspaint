@@ -1,6 +1,6 @@
 CC ?= cc
 CFLAGS ?= -O2 -g
-CFLAGS += -std=c99 -Wall -Wextra -pedantic -Wno-format-truncation -D_XOPEN_SOURCE=700
+CFLAGS += -std=c99 -Wall -Wextra -pedantic -D_XOPEN_SOURCE=700
 LDLIBS = -lX11 -lm
 
 OBJS = main.o draw.o bmp.o png.o ui.o dialog.o icons.o font.o

@@ -1306,8 +1306,8 @@ static void load_dir(struct file_state *s)
 				continue;
 			char full[PATH_MAX];
 			struct stat st;
-			snprintf(full, sizeof full, "%s/%s", s->dir, de->d_name);
-			if (stat(full, &st) != 0)
+			if (snprintf(full, sizeof full, "%s/%s", s->dir, de->d_name) >= (int)sizeof full ||
+			    stat(full, &st) != 0)
 				continue;
 			int isdir = S_ISDIR(st.st_mode);
 			if (!isdir && !has_picture_ext(de->d_name, s->saving))
@@ -1347,12 +1347,10 @@ static void load_dir(struct file_state *s)
 static void change_dir(struct file_state *s, const char *to)
 {
 	char buf[PATH_MAX];
-	if (to[0] == '/')
-		snprintf(buf, sizeof buf, "%s", to);
-	else
-		snprintf(buf, sizeof buf, "%s/%s", strcmp(s->dir, "/") ? s->dir : "", to);
+	int n = to[0] == '/' ? snprintf(buf, sizeof buf, "%s", to)
+	                     : snprintf(buf, sizeof buf, "%s/%s", strcmp(s->dir, "/") ? s->dir : "", to);
 	char real[PATH_MAX];
-	if (realpath(buf, real))
+	if (n < (int)sizeof buf && realpath(buf, real))
 		snprintf(s->dir, sizeof s->dir, "%s", real);
 	load_dir(s);
 }
@@ -1363,12 +1361,20 @@ static int file_accept(Dialog *d, struct file_state *s)
 	if (!*name)
 		return 1;
 	char full[PATH_MAX];
+	const char *title = s->saving == 2 ? "Copy To" : s->saving ? "Save As" : "Open";
+	int n;
 	if (name[0] == '/')
-		snprintf(full, sizeof full, "%s", name);
+		n = snprintf(full, sizeof full, "%s", name);
 	else if (name[0] == '~' && name[1] == '/' && getenv("HOME"))
-		snprintf(full, sizeof full, "%s/%s", getenv("HOME"), name + 2);
+		n = snprintf(full, sizeof full, "%s/%s", getenv("HOME"), name + 2);
 	else
-		snprintf(full, sizeof full, "%s/%s", strcmp(s->dir, "/") ? s->dir : "", name);
+		n = snprintf(full, sizeof full, "%s/%s", strcmp(s->dir, "/") ? s->dir : "", name);
+	/* A cut-off path names some other file, so it is refused. */
+	int add_ext = s->saving && (!strrchr(name, '.') || strrchr(name, '/') > strrchr(name, '.'));
+	if (n < 0 || (size_t)n + (add_ext ? 4 : 0) >= sizeof full) {
+		dlg_message(title, "The file name is too long.", MB_OK);
+		return 1;
+	}
 	struct stat st;
 	if (stat(full, &st) == 0 && S_ISDIR(st.st_mode)) {
 		change_dir(s, full);
@@ -1376,18 +1382,18 @@ static int file_accept(Dialog *d, struct file_state *s)
 		return 1;
 	}
 	if (s->saving) {
-		if (!strrchr(name, '.') || strrchr(name, '/') > strrchr(name, '.'))
-			strncat(full, ".bmp", sizeof full - strlen(full) - 1);
+		if (add_ext)
+			strcat(full, ".bmp");
 		if (stat(full, &st) == 0) {
 			char msg[PATH_MAX + 64];
 			snprintf(msg, sizeof msg, "%s already exists.\nDo you want to replace it?", full);
-			if (dlg_message(s->saving == 2 ? "Copy To" : "Save As", msg, MB_YESNO) != ID_YES)
+			if (dlg_message(title, msg, MB_YESNO) != ID_YES)
 				return 1;
 		}
 	} else if (stat(full, &st) != 0) {
 		char msg[PATH_MAX + 96];
 		snprintf(msg, sizeof msg, "%s\nFile not found.\nPlease verify the correct file name was given.", full);
-		dlg_message("Open", msg, MB_OK);
+		dlg_message(title, msg, MB_OK);
 		return 1;
 	}
 	snprintf(s->out, s->outlen, "%s", full);
