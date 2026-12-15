@@ -3480,8 +3480,34 @@ static void handle(XEvent *ev)
 	update_cursor();
 }
 
+static void usage(void)
+{
+	fprintf(stderr, "usage: mspaint [-name NAME] [FILE]\n");
+	exit(2);
+}
+
 int main(int argc, char **argv)
 {
+	/* -name sets the instance name in WM_CLASS, as for other X programs;
+	 * the picture to open is the first argument that is not an option. */
+	char *name = "mspaint";
+	const char *file = NULL;
+	for (int i = 1; i < argc; i++) {
+		if (!strcmp(argv[i], "-name")) {
+			if (++i == argc)
+				usage();
+			name = argv[i];
+		} else if (!strcmp(argv[i], "--")) {
+			if (!file && i + 1 < argc)
+				file = argv[i + 1];
+			break;
+		} else if (argv[i][0] == '-' && argv[i][1]) {
+			usage();
+		} else if (!file) {
+			file = argv[i];
+		}
+	}
+
 	X.dpy = XOpenDisplay(NULL);
 	if (!X.dpy) {
 		fprintf(stderr, "mspaint: cannot open display\n");
@@ -3530,7 +3556,7 @@ int main(int argc, char **argv)
 	wmh->initial_state = NormalState;
 	XSetWMHints(X.dpy, A.win, wmh);
 	XFree(wmh);
-	XClassHint ch = { "mspaint", "Mspaint" };
+	XClassHint ch = { name, "Mspaint" };
 	XSetClassHint(X.dpy, A.win, &ch);
 	XSetWMProtocols(X.dpy, A.win, &X.wm_delete, 1);
 	A.gc = XCreateGC(X.dpy, A.win, 0, NULL);
@@ -3542,8 +3568,8 @@ int main(int argc, char **argv)
 	resize_back(w, h);
 	set_title();
 
-	if (argc > 1)
-		load_file(argv[1]);
+	if (file)
+		load_file(file);
 
 	XMapWindow(X.dpy, A.win);
 	long next_tick = 0;

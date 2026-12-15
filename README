@@ -19,6 +19,12 @@ Paint reads BMP files of every common depth and PNG files, and saves 24-bit
 BMP, or PNG when the file name ends in .png. Screenshots and other pictures on
 the clipboard paste in as PNG or BMP.
 
+The picture to open is the first argument that is not an option. Like other
+X programs, Paint takes -name NAME to set the instance name in its WM_CLASS
+(the class stays Mspaint), which window managers use to place windows:
+
+    ./mspaint -name dwm@0:3 picture.png
+
 
 Keyboard
 -------------------------
