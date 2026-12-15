@@ -59,6 +59,10 @@ with the references in tests/ref:
     sudo apt install xvfb xdotool imagemagick xclip
     make test
 
+Paint runs in /tmp/mspaint-tests/files during the tests, the same path from
+any checkout, as dialogs show it; one test run at a time uses it, and a
+second waits for the first to finish.
+
 
 License
 -------------------------

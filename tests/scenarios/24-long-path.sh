@@ -1,8 +1,8 @@
 # A path longer than PATH_MAX was cut off where it hit the limit, and the
 # file was saved under what was left. This name runs "sub/../" up to the
 # limit so that the cut leaves ".../sub/../a", a file Paint was never told.
-mkdir -p "$OUT/files/sub"
-dir=$(realpath "$OUT/files")
+mkdir -p "$FILES/sub"
+dir=$(realpath "$FILES")
 n=$((4093 - ${#dir}))
 name="sub$(printf '%*s' $((n % 7)) '' | tr ' ' /)/../"
 i=0
@@ -18,4 +18,4 @@ i=0
 while [ "$(count)" != 2 ] && [ $i -lt 300 ]; do sleep 0.1; i=$((i + 1)); done
 expect "too long a name is refused" [ "$(count)" = 2 ]
 key Return; settle; key Escape; settle
-expect "nothing saved under a cut-off name" sh -c "! ls '$OUT/files' | grep -qx 'a\(.bmp\)\?'"
+expect "nothing saved under a cut-off name" sh -c "! ls '$FILES' | grep -qx 'a\(.bmp\)\?'"

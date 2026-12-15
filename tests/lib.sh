@@ -1,6 +1,7 @@
 # Helpers for scenario scripts. Sourced by run.sh, which sets DISPLAY, WID
-# (the main window) and OUT. The main window sits at the screen origin at its
-# default size of 640x520, so window and screen coordinates are the same.
+# (the main window), OUT (results) and FILES (Paint's working directory).
+# The main window sits at the screen origin at its default size of 640x520,
+# so window and screen coordinates are the same.
 
 TOOLS="freesel select eraser fill pick magnifier pencil brush airbrush text line curve rect polygon ellipse rrect"
 CUR_TOOL=pencil
@@ -105,4 +106,41 @@ expect() {
 		echo "  FAIL  $d"
 		FAILED=$((FAILED + 1))
 	fi
+}
+
+# start_xvfb GEOMETRYxDEPTH LOG: starts a private Xvfb and sets XVFB_PID and
+# XVFB_DISPLAY. Display numbers start at one of our own, away from the low
+# ones people pick by hand, and one in use is skipped; the server counts as
+# ours only once its lock file names it, so a display some other session
+# took meanwhile is never used.
+start_xvfb() {
+	n=$((300 + $$ % 600))
+	tries=0
+	while [ $tries -lt 40 ]; do
+		if [ ! -e "/tmp/.X$n-lock" ] && [ ! -e "/tmp/.X11-unix/X$n" ]; then
+			Xvfb ":$n" -screen 0 "$1" -nolisten tcp 2>>"$2" &
+			XVFB_PID=$!
+			i=0
+			while [ $i -lt 100 ] && kill -0 "$XVFB_PID" 2>/dev/null; do
+				if xvfb_alive "$XVFB_PID" ":$n"; then
+					XVFB_DISPLAY=:$n
+					return 0
+				fi
+				sleep 0.1
+				i=$((i + 1))
+			done
+			kill "$XVFB_PID" 2>/dev/null
+			wait "$XVFB_PID" 2>/dev/null
+		fi
+		n=$((n + 1))
+		tries=$((tries + 1))
+	done
+	return 1
+}
+
+# xvfb_alive PID DISPLAY: the server is running, holds the display and answers
+xvfb_alive() {
+	kill -0 "$1" 2>/dev/null &&
+		[ "$({ tr -d ' \n' <"/tmp/.X${2#:}-lock"; } 2>/dev/null)" = "$1" ] &&
+		DISPLAY=$2 timeout 5 xdotool getdisplaygeometry >/dev/null 2>&1
 }

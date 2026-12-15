@@ -1,7 +1,7 @@
 # A picture that fails to load at startup shows its error before the main
 # window maps; closing the error leaves Paint running with a blank picture.
 stop_app
-(cd "$OUT/files" && exec "$BIN" missing.bmp) 2>>"$OUT/$SCENARIO.log" &
+(cd "$FILES" && exec "$BIN" missing.bmp) 2>>"$OUT/$SCENARIO.log" &
 APP=$!
 waitwin "Paint" && shot startup-error "$DLG"
 key Return

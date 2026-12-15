@@ -1,6 +1,6 @@
 # -name sets the WM_CLASS instance name; the picture is the first argument
 # that is not an option.
-convert -size 30x20 xc:blue "PNG24:$OUT/files/named.png"
+convert -size 30x20 xc:blue "PNG24:$FILES/named.png"
 start_app -name 'dwm@0:3' named.png
 expect "instance name from -name" sh -c "xdotool search --classname '^dwm@0:3\$' | grep -qx $WID"
 expect "class name stays Mspaint" sh -c "xdotool search --class '^Mspaint\$' | grep -qx $WID"
