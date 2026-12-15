@@ -1,3 +1,4 @@
+#include <stdio.h>
 #include <stdlib.h>
 
 #include "paint.h"
@@ -130,14 +131,21 @@ static const char *const font_rows[] = {
 
 UiFont ui_font_regular, ui_font_bold;
 
+/* At startup, with no picture to lose yet. */
+static void no_font_memory(void)
+{
+	fprintf(stderr, "mspaint: not enough memory\n");
+	exit(1);
+}
+
 static void build(UiFont *f, int bold)
 {
 	size_t cap = 2048, n = 0;
 	f->ascent = 11;
 	f->descent = 2;
-	f->runs = malloc(cap * sizeof *f->runs);
+	f->runs = xmalloc(cap * sizeof *f->runs);
 	if (!f->runs)
-		abort();
+		no_font_memory();
 	for (int g = 0; g < NGLYPHS; g++) {
 		f->first[g] = (unsigned short)n;
 		int w = 0;
@@ -164,9 +172,10 @@ static void build(UiFont *f, int bold)
 					x++;
 				if (n == cap) {
 					cap *= 2;
-					f->runs = realloc(f->runs, cap * sizeof *f->runs);
-					if (!f->runs)
-						abort();
+					UiRun *g = xrealloc(f->runs, cap * sizeof *f->runs);
+					if (!g)
+						no_font_memory();
+					f->runs = g;
 				}
 				f->runs[n++] = (UiRun){ (unsigned char)x0, (unsigned char)(f->ascent - 8 + r),
 				                        (unsigned char)(x - x0) };

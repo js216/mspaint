@@ -3,7 +3,7 @@ CFLAGS ?= -O2 -g
 CFLAGS += -std=c99 -Wall -Wextra -pedantic -D_XOPEN_SOURCE=700
 LDLIBS = -lX11 -lm
 
-OBJS = main.o draw.o bmp.o png.o ui.o dialog.o icons.o font.o
+OBJS = main.o draw.o bmp.o png.o ui.o dialog.o icons.o font.o alloc.o
 
 mspaint: $(OBJS)
 	$(CC) $(CFLAGS) -o $@ $(OBJS) $(LDFLAGS) $(LDLIBS)
@@ -20,11 +20,11 @@ clean:
 	rm -rf tests/out
 
 SRCS = $(OBJS:.o=.c)
-LIBSRCS = draw.c bmp.c png.c
+LIBSRCS = draw.c bmp.c png.c alloc.c
 SANFLAGS = -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer
 
 tests/unit: tests/unit.c $(LIBSRCS) paint.h
-	$(CC) $(CFLAGS) $(SANFLAGS) -I. -o $@ tests/unit.c $(LIBSRCS) -lm
+	$(CC) $(CFLAGS) $(SANFLAGS) -DALLOC_HOOK -I. -o $@ tests/unit.c $(LIBSRCS) -lm
 
 tests/imgdump: tests/imgdump.c $(LIBSRCS) paint.h
 	$(CC) $(CFLAGS) -I. -o $@ tests/imgdump.c $(LIBSRCS) -lm
@@ -33,7 +33,7 @@ tests/xgone: tests/xgone.c
 	$(CC) $(CFLAGS) -o $@ tests/xgone.c -lX11
 
 tests/mspaint-asan: $(SRCS) paint.h
-	$(CC) $(CFLAGS) $(SANFLAGS) -o $@ $(SRCS) $(LDLIBS)
+	$(CC) $(CFLAGS) $(SANFLAGS) -DALLOC_HOOK -o $@ $(SRCS) $(LDLIBS)
 
 # unit and format checks, then the GUI scenarios under the sanitizers
 test: tests/unit tests/imgdump tests/xgone tests/mspaint-asan

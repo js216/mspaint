@@ -13,7 +13,7 @@ typedef struct {
 	int nbits;
 	uint8_t *out;
 	size_t outlen, outcap, limit;
-	int err, full;
+	int err, full, nomem;
 } Inflate;
 
 static int getbits(Inflate *s, int n)
@@ -44,9 +44,11 @@ static int put(Inflate *s, uint8_t b)
 		size_t cap = s->outcap ? s->outcap * 2 : 1 << 16;
 		if (cap > s->limit)
 			cap = s->limit;
-		uint8_t *n = realloc(s->out, cap);
-		if (!n)
+		uint8_t *n = xrealloc(s->out, cap);
+		if (!n) {
+			s->nomem = 1;
 			return -1;
+		}
 		s->out = n;
 		s->outcap = cap;
 	}
@@ -204,9 +206,11 @@ static int block_dynamic(Inflate *s)
 
 /* Decompresses a zlib stream, up to `limit` bytes of output (data past it
  * is ignored, so a small stream cannot expand without bound); returns a
- * malloc'd buffer or NULL. */
-static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t limit, size_t *outlen)
+ * malloc'd buffer, or NULL with *nomem set if memory ran out. */
+static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t limit, size_t *outlen,
+                             int *nomem)
 {
+	*nomem = 0;
 	if (len < 2 || (in[0] & 15) != 8 || ((in[0] << 8) | in[1]) % 31 != 0 || (in[1] & 0x20))
 		return NULL;
 	Inflate s;
@@ -252,13 +256,18 @@ static uint8_t *zlib_inflate(const uint8_t *in, size_t len, size_t limit, size_t
 	} while (!last && !s.err);
 	if (s.err && !s.full) {
 		free(s.out);
+		*nomem = s.nomem;
 		return NULL;
 	}
 	*outlen = s.outlen;
-	return s.out ? s.out : malloc(1);
+	if (!s.out && !(s.out = xmalloc(1)))
+		*nomem = 1;
+	return s.out;
 }
 
 /* ---- PNG ---- */
+
+#define NOMEM "There is not enough memory to open the PNG image."
 
 static uint32_t be32(const uint8_t *p)
 {
@@ -369,10 +378,10 @@ int png_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 		} else if (!memcmp(type, "IDAT", 4) && n) {
 			if (zlen + n > zcap) {
 				zcap = (zlen + n) * 2;
-				uint8_t *nz = realloc(z, zcap);
+				uint8_t *nz = xrealloc(z, zcap);
 				if (!nz) {
 					free(z);
-					return fail(err, errlen, "Out of memory.");
+					return fail(err, errlen, NOMEM);
 				}
 				z = nz;
 			}
@@ -403,12 +412,17 @@ int png_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 			need += (((size_t)pw * bits + 7) / 8 + 1) * ph;
 	}
 	size_t rawlen;
-	uint8_t *raw = z ? zlib_inflate(z, zlen, need, &rawlen) : NULL;
+	int nomem = 0;
+	uint8_t *raw = z ? zlib_inflate(z, zlen, need, &rawlen, &nomem) : NULL;
 	free(z);
 	if (!raw)
-		return fail(err, errlen, "The PNG image data is damaged.");
+		return fail(err, errlen, nomem ? NOMEM : "The PNG image data is damaged.");
 
 	Image im = img_new((int)w, (int)h, 0xFFFFFF);
+	if (!im.px) {
+		free(raw);
+		return fail(err, errlen, NOMEM);
+	}
 	size_t off = 0;
 	for (int p = 0; p < passes; p++) {
 		int x0 = interlace ? ax[p] : 0, y0 = interlace ? ay[p] : 0;

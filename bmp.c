@@ -150,10 +150,14 @@ int bmp_decode(const uint8_t *d, size_t len, Image *out, char *err, size_t errle
 		return fail(err, errlen, "The bitmap contains no pixel data.");
 
 	Image im = img_new(w, h, 0xFFFFFF);
+	if (!im.px)
+		return fail(err, errlen, "There is not enough memory to open the bitmap.");
 	if (comp == 1 || comp == 2) {
-		uint8_t *idx = calloc((size_t)w * h, 1);
-		if (!idx)
-			abort();
+		uint8_t *idx = xcalloc((size_t)w * h, 1);
+		if (!idx) {
+			img_free(&im);
+			return fail(err, errlen, "There is not enough memory to open the bitmap.");
+		}
 		if (unrle(d + off, len - off, comp == 1 ? 8 : 4, w, h, idx) < 0) {
 			free(idx);
 			img_free(&im);
@@ -201,9 +205,12 @@ int img_load(const char *path, Image *out, char *err, size_t errlen)
 		return -1;
 	}
 	size_t cap = 1 << 16, n = 0;
-	uint8_t *buf = malloc(cap);
-	if (!buf)
-		abort();
+	uint8_t *buf = xmalloc(cap);
+	if (!buf) {
+		snprintf(err, errlen, "There is not enough memory to open %s.", path);
+		fclose(f);
+		return -1;
+	}
 	/* Tell the format from the first bytes, so that something that is not a
 	 * picture (a device, a pipe, a huge file) is not read whole first. */
 	size_t got = fread(buf, 1, 8, f);
@@ -220,17 +227,23 @@ int img_load(const char *path, Image *out, char *err, size_t errlen)
 		free(buf);
 		return -1;
 	}
+	int nomem = 0;
 	while (got > 0 && n < IMG_FILE_MAX) {
 		if (n == cap) {
+			uint8_t *g = xrealloc(buf, 2 * cap);
+			if (!g) {
+				nomem = 1;
+				break;
+			}
+			buf = g;
 			cap *= 2;
-			buf = realloc(buf, cap);
-			if (!buf)
-				abort();
 		}
 		got = fread(buf + n, 1, cap - n, f);
 		n += got;
 	}
-	if (ferror(f)) {
+	if (nomem) {
+		snprintf(err, errlen, "There is not enough memory to open %s.", path);
+	} else if (ferror(f)) {
 		snprintf(err, errlen, "Cannot read %s:\n%s", path, strerror(errno));
 	} else if (n >= IMG_FILE_MAX) {
 		snprintf(err, errlen, "%s\nis too large to open.", path);
@@ -247,9 +260,9 @@ uint8_t *bmp_encode(const Image *im, size_t *len)
 {
 	size_t stride = ((size_t)im->w * 3 + 3) & ~(size_t)3;
 	size_t size = 54 + stride * im->h;
-	uint8_t *b = calloc(size, 1);
+	uint8_t *b = xcalloc(size, 1);
 	if (!b)
-		abort();
+		return NULL;
 	b[0] = 'B';
 	b[1] = 'M';
 	wr32(b + 2, (uint32_t)size);
@@ -282,6 +295,11 @@ int img_save(const char *path, const Image *im, char *err, size_t errlen)
 	const char *dot = strrchr(path, '.');
 	int png = dot && !strchr(dot, '/') && !strcasecmp(dot, ".png");
 	uint8_t *b = png ? png_encode(im, &len) : bmp_encode(im, &len);
+	if (!b) {
+		/* before opening, which would empty the file */
+		snprintf(err, errlen, "There is not enough memory to save %s.", path);
+		return -1;
+	}
 	FILE *f = fopen(path, "wb");
 	int ok = f && fwrite(b, 1, len, f) == len;
 	if (f && fclose(f) != 0)
@@ -328,9 +346,9 @@ uint8_t *png_encode(const Image *im, size_t *len)
 {
 	size_t rowlen = (size_t)im->w * 3 + 1;
 	size_t raw = rowlen * im->h;
-	uint8_t *r = malloc(raw);
+	uint8_t *r = xmalloc(raw);
 	if (!r)
-		abort();
+		return NULL;
 	for (int y = 0; y < im->h; y++) {
 		uint8_t *q = r + (size_t)y * rowlen;
 		*q++ = 0;
@@ -343,9 +361,11 @@ uint8_t *png_encode(const Image *im, size_t *len)
 	}
 	size_t nblocks = raw / 65535 + 1;
 	size_t zlen = 2 + raw + nblocks * 5 + 4;
-	uint8_t *z = malloc(zlen);
-	if (!z)
-		abort();
+	uint8_t *z = xmalloc(zlen);
+	if (!z) {
+		free(r);
+		return NULL;
+	}
 	size_t zi = 0;
 	z[zi++] = 0x78;
 	z[zi++] = 0x01;
@@ -376,9 +396,11 @@ uint8_t *png_encode(const Image *im, size_t *len)
 	ihdr[8] = 8;
 	ihdr[9] = 2;
 	ihdr[10] = ihdr[11] = ihdr[12] = 0;
-	uint8_t *out = malloc(8 + 25 + 12 + zi + 12);
-	if (!out)
-		abort();
+	uint8_t *out = xmalloc(8 + 25 + 12 + zi + 12);
+	if (!out) {
+		free(z);
+		return NULL;
+	}
 	memcpy(out, "\x89PNG\r\n\x1a\n", 8);
 	uint8_t *o = chunk(out + 8, "IHDR", ihdr, 13);
 	o = chunk(o, "IDAT", z, zi);

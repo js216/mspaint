@@ -809,13 +809,14 @@ static void init(Dialog *d, const char *title, int w, int h)
 
 /* Copies text with line breaks added so that no line is wider than max
  * pixels, breaking after the last space or slash that fits if there is one
- * (long paths in messages), else between characters. */
+ * (long paths in messages), else between characters. Returns NULL if out
+ * of memory. */
 static char *wrap_text(const char *text, int max)
 {
 	size_t n = strlen(text);
-	char *out = malloc(2 * n + 1);
+	char *out = xmalloc(2 * n + 1);
 	if (!out)
-		abort();
+		return NULL;
 	size_t o = 0, line = 0, brk = 0;  /* line start and last break, in out */
 	for (size_t i = 0; i < n; i++) {
 		out[o++] = text[i];
@@ -841,7 +842,9 @@ int dlg_message(const char *title, const char *msg, int kind)
 {
 	Dialog d;
 	int fh = ui_font_height();
-	char *text = wrap_text(msg, DisplayWidth(X.dpy, X.screen) * 5 / 8);
+	/* Out of memory, the message is shown as it is rather than lost. */
+	char *wrapped = wrap_text(msg, DisplayWidth(X.dpy, X.screen) * 5 / 8);
+	const char *text = wrapped ? wrapped : msg;
 	int tw = 0, lines = 0;
 	for (const char *s = text; *s;) {
 		const char *e = strchr(s, '\n');
@@ -873,7 +876,7 @@ int dlg_message(const char *title, const char *msg, int kind)
 			add_button(&d, bx + 162, by, "Cancel", ID_CANCEL, 0);
 	}
 	int r = run(&d);
-	free(text);
+	free(wrapped);
 	if (r == ID_CANCEL && kind == MB_YESNO)
 		r = ID_NO;
 	return r;
@@ -1278,6 +1281,11 @@ struct file_state {
 	char dirtext[PATH_MAX + 16];
 };
 
+static const char *file_title(const struct file_state *s)
+{
+	return s->saving == 2 ? "Copy To" : s->saving ? "Save As" : "Open";
+}
+
 /* Saving lists bitmaps only; opening also lists PNG files. */
 static int has_picture_ext(const char *name, int saving)
 {
@@ -1295,10 +1303,11 @@ static int cmp_entry(const void *a, const void *b)
 	return strcasecmp(*x + 1, *y + 1);
 }
 
+/* names[i] points one past the kind byte of its entry (see load_dir). */
 static void free_entries(struct file_state *s)
 {
 	for (int i = 0; i < s->n; i++)
-		free(s->names[i]);
+		free(s->names[i] - 1);
 	free(s->names);
 	free(s->kinds);
 	s->names = NULL;
@@ -1306,20 +1315,39 @@ static void free_entries(struct file_state *s)
 	s->n = 0;
 }
 
+/* Appends to *ents an entry: a kind byte (1 folder, 2 file), then name.
+ * Returns 0 if out of memory. */
+static int add_entry(char ***ents, int *n, int *cap, int kind, const char *name)
+{
+	if (*n == *cap) {
+		int c = *cap ? *cap * 2 : 16;
+		char **g = xrealloc(*ents, c * sizeof *g);
+		if (!g)
+			return 0;
+		*ents = g;
+		*cap = c;
+	}
+	size_t len = strlen(name);
+	char *e = xmalloc(len + 2);
+	if (!e)
+		return 0;
+	e[0] = (char)kind;
+	memcpy(e + 1, name, len + 1);
+	(*ents)[(*n)++] = e;
+	return 1;
+}
+
 static void load_dir(struct file_state *s)
 {
 	free_entries(s);
 	DIR *dp = opendir(s->dir);
-	char **tmp = NULL;
-	int n = 0, cap = 0;
-	if (strcmp(s->dir, "/") != 0) {
-		cap = 16;
-		tmp = malloc(cap * sizeof *tmp);
-		tmp[n++] = strdup("\001..");
-	}
+	char **ents = NULL;
+	int n = 0, cap = 0, ok = 1;
+	if (strcmp(s->dir, "/") != 0)
+		ok = add_entry(&ents, &n, &cap, 1, "..");
 	if (dp) {
 		struct dirent *de;
-		while ((de = readdir(dp))) {
+		while (ok && (de = readdir(dp))) {
 			if (de->d_name[0] == '.')
 				continue;
 			char full[PATH_MAX];
@@ -1330,28 +1358,26 @@ static void load_dir(struct file_state *s)
 			int isdir = S_ISDIR(st.st_mode);
 			if (!isdir && !has_picture_ext(de->d_name, s->saving))
 				continue;
-			if (n == cap) {
-				cap = cap ? cap * 2 : 16;
-				tmp = realloc(tmp, cap * sizeof *tmp);
-			}
-			size_t len = strlen(de->d_name);
-			tmp[n] = malloc(len + 2);
-			tmp[n][0] = isdir ? 1 : 2;
-			memcpy(tmp[n] + 1, de->d_name, len + 1);
-			n++;
+			ok = add_entry(&ents, &n, &cap, isdir ? 1 : 2, de->d_name);
 		}
 		closedir(dp);
 	}
-	int start = (n && strcmp(tmp[0], "\001..") == 0) ? 1 : 0;
-	qsort(tmp + start, n - start, sizeof *tmp, cmp_entry);
-	s->names = malloc((n + 1) * sizeof *s->names);
-	s->kinds = malloc((n + 1) * sizeof *s->kinds);
-	for (int i = 0; i < n; i++) {
-		s->kinds[i] = tmp[i][0] == 1;
-		s->names[i] = strdup(tmp[i] + 1);
-		free(tmp[i]);
+	int start = (n && strcmp(ents[0], "\001..") == 0) ? 1 : 0;
+	if (n - start > 1)
+		qsort(ents + start, n - start, sizeof *ents, cmp_entry);
+	s->names = xmalloc((n + 1) * sizeof *s->names);
+	s->kinds = xmalloc((n + 1) * sizeof *s->kinds);
+	if (!s->names || !s->kinds) {
+		ok = 0;
+		for (int i = 0; i < n; i++)
+			free(ents[i]);
+		n = 0;
 	}
-	free(tmp);
+	for (int i = 0; i < n; i++) {
+		s->kinds[i] = ents[i][0] == 1;
+		s->names[i] = ents[i] + 1;
+	}
+	free(ents);
 	s->n = n;
 	s->list->items = s->names;
 	s->list->kinds = s->kinds;
@@ -1360,6 +1386,9 @@ static void load_dir(struct file_state *s)
 	s->list->value = -1;
 	snprintf(s->dirtext, sizeof s->dirtext, "%s", s->dir);
 	s->dirlabel->text = s->dirtext;
+	if (!ok)
+		dlg_message(file_title(s), "There is not enough memory to list all the files in this folder.",
+		            MB_OK);
 }
 
 static void change_dir(struct file_state *s, const char *to)
@@ -1379,7 +1408,7 @@ static int file_accept(Dialog *d, struct file_state *s)
 	if (!*name)
 		return 1;
 	char full[PATH_MAX];
-	const char *title = s->saving == 2 ? "Copy To" : s->saving ? "Save As" : "Open";
+	const char *title = file_title(s);
 	int n;
 	if (name[0] == '/')
 		n = snprintf(full, sizeof full, "%s", name);

@@ -8,9 +8,8 @@ Image img_new(int w, int h, uint32_t fill)
 {
 	Image im = { w, h, NULL };
 	size_t n = (size_t)w * h;
-	im.px = malloc((n ? n : 1) * sizeof *im.px);
-	if (!im.px)
-		abort();
+	if (n > (size_t)-1 / sizeof *im.px || !(im.px = xmalloc((n ? n : 1) * sizeof *im.px)))
+		return (Image){ 0, 0, NULL };
 	for (size_t i = 0; i < n; i++)
 		im.px[i] = fill;
 	return im;
@@ -19,7 +18,8 @@ Image img_new(int w, int h, uint32_t fill)
 Image img_dup(const Image *src)
 {
 	Image im = img_new(src->w, src->h, 0);
-	memcpy(im.px, src->px, (size_t)src->w * src->h * sizeof *im.px);
+	if (im.px)
+		memcpy(im.px, src->px, (size_t)src->w * src->h * sizeof *im.px);
 	return im;
 }
 
@@ -34,7 +34,7 @@ void img_free(Image *im)
 Image img_crop(const Image *src, int x, int y, int w, int h, uint32_t fill)
 {
 	Image im = img_new(w, h, fill);
-	for (int j = 0; j < h; j++) {
+	for (int j = 0; im.px && j < h; j++) {
 		int sy = y + j;
 		if (sy < 0 || sy >= src->h)
 			continue;
@@ -285,20 +285,21 @@ void draw_shape(Image *im, int kind, int x0, int y0, int x1, int y1, int width,
 	}
 }
 
-/* Even-odd scanline fill of a polygon given as n (x,y) pairs. */
-static void fill_poly(Image *im, const int *xy, int n, uint32_t c, uint8_t *mask,
-                      int ox, int oy, int mw, int mh)
+/* Even-odd scanline fill of a polygon given as n (x,y) pairs. Returns 0
+ * if out of memory. */
+static int fill_poly(Image *im, const int *xy, int n, uint32_t c, uint8_t *mask,
+                     int ox, int oy, int mw, int mh)
 {
 	if (n < 3)
-		return;
+		return 1;
 	int ymin = xy[1], ymax = xy[1];
 	for (int i = 1; i < n; i++) {
 		if (xy[2 * i + 1] < ymin) ymin = xy[2 * i + 1];
 		if (xy[2 * i + 1] > ymax) ymax = xy[2 * i + 1];
 	}
-	double *xs = malloc(n * sizeof *xs);
+	double *xs = xmalloc((size_t)n * sizeof *xs);
 	if (!xs)
-		abort();
+		return 0;
 	for (int y = ymin; y <= ymax; y++) {
 		double fy = y + 0.5;
 		int k = 0;
@@ -332,6 +333,7 @@ static void fill_poly(Image *im, const int *xy, int n, uint32_t c, uint8_t *mask
 		}
 	}
 	free(xs);
+	return 1;
 }
 
 void draw_polyline(Image *im, const int *xy, int n, int width, uint32_t c)
@@ -342,18 +344,21 @@ void draw_polyline(Image *im, const int *xy, int n, int width, uint32_t c)
 		draw_line(im, xy[2 * i], xy[2 * i + 1], xy[2 * i + 2], xy[2 * i + 3], width, c);
 }
 
-void draw_polygon(Image *im, const int *xy, int n, int width, int mode,
-                  uint32_t line, uint32_t fill)
+int draw_polygon(Image *im, const int *xy, int n, int width, int mode,
+                 uint32_t line, uint32_t fill)
 {
 	if (mode == FILL_SOLID) {
-		fill_poly(im, xy, n, line, NULL, 0, 0, 0, 0);
+		if (!fill_poly(im, xy, n, line, NULL, 0, 0, 0, 0))
+			return 0;
 		width = 1;
 	} else if (mode == FILL_BOTH) {
-		fill_poly(im, xy, n, fill, NULL, 0, 0, 0, 0);
+		if (!fill_poly(im, xy, n, fill, NULL, 0, 0, 0, 0))
+			return 0;
 	}
 	draw_polyline(im, xy, n, width, line);
 	if (n > 2)
 		draw_line(im, xy[2 * n - 2], xy[2 * n - 1], xy[0], xy[1], width, line);
+	return 1;
 }
 
 struct mask_ctx {
@@ -374,10 +379,11 @@ static void mask_pt(Image *im, int x, int y, void *p)
 /* w*h mask, origin (ox,oy), of the closed polygon including its outline. */
 uint8_t *polygon_mask(const int *xy, int n, int ox, int oy, int w, int h)
 {
-	uint8_t *m = calloc((size_t)w * h + 1, 1);
-	if (!m)
-		abort();
-	fill_poly(NULL, xy, n, 0, m, ox, oy, w, h);
+	uint8_t *m = xcalloc((size_t)w * h + 1, 1);
+	if (!m || !fill_poly(NULL, xy, n, 0, m, ox, oy, w, h)) {
+		free(m);
+		return NULL;
+	}
 	struct mask_ctx c = { m, ox, oy, w, h };
 	for (int i = 0; i < n; i++) {
 		int j = (i + 1) % n;
@@ -416,17 +422,17 @@ void draw_spray(Image *im, int x, int y, int radius, int count, uint32_t c)
 	}
 }
 
-void flood_fill(Image *im, int x, int y, uint32_t c)
+int flood_fill(Image *im, int x, int y, uint32_t c)
 {
 	if (x < 0 || y < 0 || x >= im->w || y >= im->h)
-		return;
+		return 1;
 	uint32_t old = img_get(im, x, y);
 	if (old == c)
-		return;
+		return 1;
 	size_t cap = 1024, n = 0;
-	int *st = malloc(cap * 2 * sizeof *st);
+	int *st = xmalloc(cap * 2 * sizeof *st);
 	if (!st)
-		abort();
+		return 0;
 	st[n * 2] = x;
 	st[n * 2 + 1] = y;
 	n++;
@@ -453,10 +459,13 @@ void flood_fill(Image *im, int x, int y, uint32_t c)
 				if (nrow[i] == old) {
 					if (!in) {
 						if (n == cap) {
+							int *g = xrealloc(st, cap * 4 * sizeof *st);
+							if (!g) {
+								free(st);
+								return 0;
+							}
+							st = g;
 							cap *= 2;
-							st = realloc(st, cap * 2 * sizeof *st);
-							if (!st)
-								abort();
 						}
 						st[n * 2] = i;
 						st[n * 2 + 1] = ny;
@@ -470,6 +479,7 @@ void flood_fill(Image *im, int x, int y, uint32_t c)
 		}
 	}
 	free(st);
+	return 1;
 }
 
 /* ---- whole-image transforms ---- */
@@ -477,7 +487,7 @@ void flood_fill(Image *im, int x, int y, uint32_t c)
 Image img_flip_h(const Image *src)
 {
 	Image im = img_new(src->w, src->h, 0);
-	for (int y = 0; y < src->h; y++)
+	for (int y = 0; im.px && y < src->h; y++)
 		for (int x = 0; x < src->w; x++)
 			im.px[(size_t)y * im.w + x] = img_get(src, src->w - 1 - x, y);
 	return im;
@@ -486,7 +496,7 @@ Image img_flip_h(const Image *src)
 Image img_flip_v(const Image *src)
 {
 	Image im = img_new(src->w, src->h, 0);
-	for (int y = 0; y < src->h; y++)
+	for (int y = 0; im.px && y < src->h; y++)
 		memcpy(im.px + (size_t)y * im.w, src->px + (size_t)(src->h - 1 - y) * src->w,
 		       src->w * sizeof *im.px);
 	return im;
@@ -498,7 +508,7 @@ Image img_rotate(const Image *src, int quarter_turns)
 	int q = ((quarter_turns % 4) + 4) % 4;
 	int w = q % 2 ? src->h : src->w, h = q % 2 ? src->w : src->h;
 	Image im = img_new(w, h, 0);
-	for (int y = 0; y < h; y++) {
+	for (int y = 0; im.px && y < h; y++) {
 		for (int x = 0; x < w; x++) {
 			int sx, sy;
 			switch (q) {
@@ -518,7 +528,7 @@ Image img_stretch(const Image *src, int w, int h)
 	if (w < 1) w = 1;
 	if (h < 1) h = 1;
 	Image im = img_new(w, h, 0);
-	for (int y = 0; y < h; y++) {
+	for (int y = 0; im.px && y < h; y++) {
 		int sy = (int)((long long)y * src->h / h);
 		for (int x = 0; x < w; x++) {
 			int sx = (int)((long long)x * src->w / w);
@@ -549,6 +559,8 @@ Image img_skew(const Image *src, double hdeg, double vdeg, uint32_t bg)
 	double th = tan(hdeg * M_PI / 180.0), tv = tan(vdeg * M_PI / 180.0);
 	int addw = (int)ceil(fabs(th) * src->h);
 	Image a = img_new(src->w + addw, src->h, bg);
+	if (!a.px)
+		return a;
 	for (int y = 0; y < src->h; y++) {
 		double off = th * y;
 		int shift = (int)lround(th >= 0 ? off : addw + off);
@@ -557,7 +569,7 @@ Image img_skew(const Image *src, double hdeg, double vdeg, uint32_t bg)
 	}
 	int addh = (int)ceil(fabs(tv) * a.w);
 	Image b = img_new(a.w, a.h + addh, bg);
-	for (int x = 0; x < a.w; x++) {
+	for (int x = 0; b.px && x < a.w; x++) {
 		double off = tv * x;
 		int shift = (int)lround(tv >= 0 ? off : addh + off);
 		for (int y = 0; y < a.h; y++)

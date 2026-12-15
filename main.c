@@ -261,6 +261,7 @@ static struct {
 	Time last_press;
 	int last_press_x, last_press_y;
 	int poly_active, npoly, cappoly;
+	int poly_ok; /* every point of a free-form outline was stored */
 	int *poly;
 	uint32_t poly_line, poly_fill;
 	int curve_stage;
@@ -279,6 +280,7 @@ static struct {
 		Image base;
 		TextLine *lines; /* layout, from text_layout */
 		int caplines;
+		int cut; /* text_layout ran out of memory and left lines out */
 	} text;
 	int family, fsize, fbold, fitalic, funder;
 	int fontbar_x, fontbar_y; /* floating Fonts palette, relative to the workspace */
@@ -462,18 +464,48 @@ static void zoom_step(int dir, int sx, int sy)
 
 /* ---- undo ---- */
 
-static void push_undo(void)
+static void no_memory(void)
 {
-	if (A.nundo == UNDO_LEVELS) {
-		img_free(&A.undo[0]);
-		memmove(A.undo, A.undo + 1, (UNDO_LEVELS - 1) * sizeof *A.undo);
-		A.nundo--;
-	}
-	A.undo[A.nundo++] = img_dup(&A.img);
+	dlg_message("Paint", "There is not enough memory to complete this operation.", MB_OK);
+}
+
+static void drop_oldest_undo(void)
+{
+	img_free(&A.undo[0]);
+	memmove(A.undo, A.undo + 1, (A.nundo - 1) * sizeof *A.undo);
+	A.nundo--;
+}
+
+static void clear_redo(void)
+{
 	for (int i = 0; i < A.nredo; i++)
 		img_free(&A.redo[i]);
 	A.nredo = 0;
+}
+
+/* Saves the picture for Undo before an operation changes it. Short of
+ * memory it gives up Redo and then the oldest Undo levels; if even that
+ * is not enough it tells the user and returns 0, and the operation must
+ * not go ahead. */
+static int push_undo(void)
+{
+	if (A.nundo == UNDO_LEVELS)
+		drop_oldest_undo();
+	Image c;
+	while (!(c = img_dup(&A.img)).px) {
+		if (A.nredo) {
+			clear_redo();
+		} else if (A.nundo) {
+			drop_oldest_undo();
+		} else {
+			no_memory();
+			return 0;
+		}
+	}
+	A.undo[A.nundo++] = c;
+	clear_redo();
 	A.dirty = 1;
+	return 1;
 }
 
 /* Restores the picture to the state saved by the latest push_undo. */
@@ -481,8 +513,11 @@ static void restore_base(void)
 {
 	const Image *b = &A.undo[A.nundo - 1];
 	if (b->w != A.img.w || b->h != A.img.h) {
+		Image n = img_dup(b);
+		if (!n.px)
+			return; /* keeps the picture as it is */
 		img_free(&A.img);
-		A.img = img_dup(b);
+		A.img = n;
 	} else {
 		memcpy(A.img.px, b->px, (size_t)b->w * b->h * sizeof *b->px);
 	}
@@ -491,8 +526,8 @@ static void restore_base(void)
 /* Abandons the operation begun by the latest push_undo. */
 static void drop_undo(void)
 {
-	restore_base();
-	img_free(&A.undo[--A.nundo]);
+	img_free(&A.img);
+	A.img = A.undo[--A.nundo];
 }
 
 static void clear_history(void)
@@ -515,11 +550,12 @@ static void sel_free(void)
 	A.sel.lifted = 0;
 }
 
+/* These two return NULL (px NULL) when out of memory, or given it. */
 static uint8_t *mask_from_image(const Image *m)
 {
-	uint8_t *r = malloc((size_t)m->w * m->h + 1);
+	uint8_t *r = m->px ? xmalloc((size_t)m->w * m->h + 1) : NULL;
 	if (!r)
-		abort();
+		return NULL;
 	for (size_t i = 0; i < (size_t)m->w * m->h; i++)
 		r[i] = m->px[i] != 0;
 	return r;
@@ -528,37 +564,52 @@ static uint8_t *mask_from_image(const Image *m)
 static Image image_from_mask(const uint8_t *mask, int w, int h)
 {
 	Image m = img_new(w, h, 0);
-	for (size_t i = 0; i < (size_t)w * h; i++)
+	for (size_t i = 0; m.px && i < (size_t)w * h; i++)
 		m.px[i] = mask[i] ? 1 : 0;
 	return m;
 }
 
-/* Resamples the selection buffer to its on-canvas size. */
-static void sel_normalize(void)
+/* Resamples the selection buffer to its on-canvas size. Out of memory,
+ * the selection goes back to the size of its pixels, and it returns 0. */
+static int sel_normalize(void)
 {
 	Selection *s = &A.sel;
 	if (s->buf.w == s->w && s->buf.h == s->h)
-		return;
+		return 1;
 	Image n = img_stretch(&s->buf, s->w, s->h);
-	if (s->mask) {
+	uint8_t *nmask = NULL;
+	if (n.px && s->mask) {
 		Image m = image_from_mask(s->mask, s->buf.w, s->buf.h);
-		Image mn = img_stretch(&m, s->w, s->h);
-		free(s->mask);
-		s->mask = mask_from_image(&mn);
+		Image mn = m.px ? img_stretch(&m, s->w, s->h) : m;
+		nmask = mask_from_image(&mn);
 		img_free(&m);
 		img_free(&mn);
 	}
+	if (!n.px || (s->mask && !nmask)) {
+		img_free(&n);
+		s->w = s->buf.w;
+		s->h = s->buf.h;
+		no_memory();
+		return 0;
+	}
+	if (s->mask) {
+		free(s->mask);
+		s->mask = nmask;
+	}
 	img_free(&s->buf);
 	s->buf = n;
+	return 1;
 }
 
-/* Detaches the selected pixels from the picture, leaving background behind. */
-static void sel_lift(int leave_hole)
+/* Detaches the selected pixels from the picture, leaving background
+ * behind. Returns 0 if there is no memory to do so. */
+static int sel_lift(int leave_hole)
 {
 	Selection *s = &A.sel;
 	if (!s->active || s->lifted)
-		return;
-	push_undo();
+		return 1;
+	if (!push_undo())
+		return 0;
 	if (leave_hole) {
 		for (int j = 0; j < s->buf.h; j++)
 			for (int i = 0; i < s->buf.w; i++)
@@ -566,6 +617,7 @@ static void sel_lift(int leave_hole)
 					img_put(&A.img, s->x + i, s->y + j, A.bg);
 	}
 	s->lifted = 1;
+	return 1;
 }
 
 static void sel_stamp(void)
@@ -585,15 +637,22 @@ static void sel_commit(void)
 	sel_free();
 }
 
+/* Takes over mask. Out of memory, it makes no selection. */
 static void sel_create(int x, int y, int w, int h, uint8_t *mask)
 {
 	sel_free();
+	Image buf = img_crop(&A.img, x, y, w, h, A.bg);
+	if (!buf.px) {
+		free(mask);
+		no_memory();
+		return;
+	}
 	A.sel.active = 1;
 	A.sel.x = x;
 	A.sel.y = y;
 	A.sel.w = w;
 	A.sel.h = h;
-	A.sel.buf = img_crop(&A.img, x, y, w, h, A.bg);
+	A.sel.buf = buf;
 	A.sel.mask = mask;
 }
 
@@ -609,12 +668,15 @@ static void sel_from_image(Image im, int x, int y)
 	A.sel.buf = im;
 }
 
-/* Copy of the selection with unselected pixels set to the background. */
+/* Copy of the selection with unselected pixels set to the background;
+ * px NULL, the user told, if out of memory. */
 static Image sel_image(void)
 {
 	sel_normalize();
 	Image im = img_dup(&A.sel.buf);
-	if (A.sel.mask)
+	if (!im.px)
+		no_memory();
+	if (im.px && A.sel.mask)
 		for (size_t i = 0; i < (size_t)im.w * im.h; i++)
 			if (!A.sel.mask[i])
 				im.px[i] = A.bg;
@@ -713,6 +775,7 @@ static int text_line_h(void)
 static int text_layout(void)
 {
 	int n = 0;
+	A.text.cut = 0;
 	size_t i = 0, len = A.text.len;
 	const char *s = A.text.s;
 	for (;;) {
@@ -731,7 +794,7 @@ static int text_layout(void)
 			i = brk;
 		if (n == A.text.caplines) {
 			int cap = A.text.caplines ? 2 * A.text.caplines : 64;
-			TextLine *g = realloc(A.text.lines, cap * sizeof *g);
+			TextLine *g = xrealloc(A.text.lines, cap * sizeof *g);
 			if (g) {
 				A.text.lines = g;
 				A.text.caplines = cap;
@@ -741,6 +804,8 @@ static int text_layout(void)
 			A.text.lines[n].start = start;
 			A.text.lines[n].len = i - start;
 			n++;
+		} else {
+			A.text.cut = 1;
 		}
 		if (i < len && s[i] == '\n') {
 			i++;
@@ -798,21 +863,29 @@ static void text_render(void)
 
 static void text_begin(int x, int y, int w, int h)
 {
-	push_undo();
+	if (!A.text.s) {
+		A.text.s = xmalloc(256);
+		if (!A.text.s) {
+			no_memory();
+			return;
+		}
+		A.text.cap = 256;
+	}
+	if (!push_undo())
+		return;
+	A.text.base = img_dup(&A.img);
+	if (!A.text.base.px) {
+		drop_undo();
+		no_memory();
+		return;
+	}
 	A.text.active = 1;
 	A.text.x = x;
 	A.text.y = y;
 	A.text.w = w;
 	A.text.h = h;
 	A.text.len = A.text.caret = 0;
-	if (!A.text.s) {
-		A.text.cap = 256;
-		A.text.s = malloc(A.text.cap);
-		if (!A.text.s)
-			abort();
-	}
 	A.text.s[0] = 0;
-	A.text.base = img_dup(&A.img);
 	layout();
 	text_render();
 }
@@ -831,16 +904,29 @@ static void text_end(void)
 static void text_insert(const char *s, size_t n)
 {
 	if (A.text.len + n + 1 > A.text.cap) {
-		while (A.text.len + n + 1 > A.text.cap)
-			A.text.cap *= 2;
-		A.text.s = realloc(A.text.s, A.text.cap);
-		if (!A.text.s)
-			abort();
+		size_t cap = A.text.cap;
+		while (A.text.len + n + 1 > cap)
+			cap *= 2;
+		char *g = xrealloc(A.text.s, cap);
+		if (!g) {
+			no_memory();
+			return;
+		}
+		A.text.s = g;
+		A.text.cap = cap;
 	}
 	memmove(A.text.s + A.text.caret + n, A.text.s + A.text.caret, A.text.len - A.text.caret + 1);
 	memcpy(A.text.s + A.text.caret, s, n);
 	A.text.len += n;
 	A.text.caret += n;
+	text_layout();
+	if (A.text.cut) {
+		/* no memory to lay the text out: the keystroke is refused */
+		A.text.caret -= n;
+		A.text.len -= n;
+		memmove(A.text.s + A.text.caret, A.text.s + A.text.caret + n, A.text.len - A.text.caret + 1);
+		no_memory();
+	}
 	text_render();
 }
 
@@ -908,17 +994,21 @@ static void text_key(KeySym ks, const char *txt, int n)
 
 /* ---- polygon and curve ---- */
 
-static void poly_add(int x, int y)
+/* Returns 0 if out of memory. */
+static int poly_add(int x, int y)
 {
 	if (A.npoly == A.cappoly) {
-		A.cappoly = A.cappoly ? A.cappoly * 2 : 64;
-		A.poly = realloc(A.poly, A.cappoly * 2 * sizeof *A.poly);
-		if (!A.poly)
-			abort();
+		int cap = A.cappoly ? A.cappoly * 2 : 64;
+		int *g = xrealloc(A.poly, (size_t)cap * 2 * sizeof *A.poly);
+		if (!g)
+			return 0;
+		A.poly = g;
+		A.cappoly = cap;
 	}
 	A.poly[2 * A.npoly] = x;
 	A.poly[2 * A.npoly + 1] = y;
 	A.npoly++;
+	return 1;
 }
 
 static void poly_preview(void)
@@ -927,15 +1017,22 @@ static void poly_preview(void)
 	draw_polyline(&A.img, A.poly, A.npoly, A.linew, A.poly_line);
 }
 
-static void poly_finish(void)
+/* Returns 0 if there was no memory to fill the polygon; it is then
+ * dropped, the user told. */
+static int poly_finish(void)
 {
 	if (!A.poly_active)
-		return;
+		return 1;
 	A.poly_active = 0;
 	restore_base();
-	if (A.npoly >= 2)
-		draw_polygon(&A.img, A.poly, A.npoly, A.linew, A.fillmode, A.poly_line, A.poly_fill);
+	int ok = A.npoly < 2 ||
+	         draw_polygon(&A.img, A.poly, A.npoly, A.linew, A.fillmode, A.poly_line, A.poly_fill);
 	A.npoly = 0;
+	if (!ok) {
+		drop_undo();
+		no_memory();
+	}
+	return ok;
 }
 
 static void curve_preview(void)
@@ -1181,6 +1278,8 @@ static const char *const transparent_art[16] = {
 static void put_small(Rect r, int which, uint32_t ink, uint32_t paper)
 {
 	Image im = img_new(r.w, r.h, paper);
+	if (!im.px)
+		return;
 	draw_brush(&im, r.w / 2, r.h / 2, which, ink);
 	ui_put_rgb(A.back, A.gc, im.px, im.w, im.h, r.x, r.y);
 	img_free(&im);
@@ -1354,74 +1453,92 @@ static void draw_status(void)
 	}
 }
 
-static void draw_canvas(void)
+/* Fills row y of the view with what it shows. */
+static void canvas_row(int y, uint32_t *row)
 {
 	Rect v = A.view;
-	size_t need = (size_t)v.w * v.h;
-	if (need > A.vbuf_cap) {
-		free(A.vbuf);
-		A.vbuf = malloc(need * sizeof *A.vbuf);
-		if (!A.vbuf)
-			abort();
-		A.vbuf_cap = need;
-	}
 	int ox, oy, z = A.zoom;
 	origin(&ox, &oy);
 	int sw = A.img.w * z, sh = A.img.h * z;
 	int grid = A.show_grid && z >= 4;
 	Selection *s = &A.sel;
 	int comp = s->active && s->lifted && s->w > 0 && s->h > 0;
-	for (int y = 0; y < v.h; y++) {
-		uint32_t *row = A.vbuf + (size_t)y * v.w;
-		int sy = v.y + y - oy;
-		if (sy < 0 || sy >= sh) {
-			for (int x = 0; x < v.w; x++)
-				row[x] = C_WORKSPACE;
-			continue;
-		}
-		int iy = sy / z;
-		const uint32_t *src = A.img.px + (size_t)iy * A.img.w;
-		int srow = comp && iy >= s->y && iy < s->y + s->h;
-		int bv = srow ? (int)((long long)(iy - s->y) * s->buf.h / s->h) : 0;
-		int gy = grid && sy % z == 0;
-		int sx0 = v.x - ox;
-		int xs = sx0 < 0 ? -sx0 : 0, xe = sw - sx0;
-		if (xe > v.w)
-			xe = v.w;
-		if (xe < xs)
-			xe = xs;
-		for (int x = 0; x < xs; x++)
+	int sy = v.y + y - oy;
+	if (sy < 0 || sy >= sh) {
+		for (int x = 0; x < v.w; x++)
 			row[x] = C_WORKSPACE;
-		for (int x = xe; x < v.w; x++)
-			row[x] = C_WORKSPACE;
-		if (xs == xe)
-			continue;
-		int ix = (sx0 + xs) / z, sub = (sx0 + xs) % z;
-		if (z == 1 && !srow) {
-			memcpy(row + xs, src + ix, (size_t)(xe - xs) * sizeof *row);
-			continue;
+		return;
+	}
+	int iy = sy / z;
+	const uint32_t *src = A.img.px + (size_t)iy * A.img.w;
+	int srow = comp && iy >= s->y && iy < s->y + s->h;
+	int bv = srow ? (int)((long long)(iy - s->y) * s->buf.h / s->h) : 0;
+	int gy = grid && sy % z == 0;
+	int sx0 = v.x - ox;
+	int xs = sx0 < 0 ? -sx0 : 0, xe = sw - sx0;
+	if (xe > v.w)
+		xe = v.w;
+	if (xe < xs)
+		xe = xs;
+	for (int x = 0; x < xs; x++)
+		row[x] = C_WORKSPACE;
+	for (int x = xe; x < v.w; x++)
+		row[x] = C_WORKSPACE;
+	if (xs == xe)
+		return;
+	int ix = (sx0 + xs) / z, sub = (sx0 + xs) % z;
+	if (z == 1 && !srow) {
+		memcpy(row + xs, src + ix, (size_t)(xe - xs) * sizeof *row);
+		return;
+	}
+	for (int x = xs; x < xe; x++) {
+		uint32_t c = src[ix];
+		if (srow && ix >= s->x && ix < s->x + s->w) {
+			int bu = (int)((long long)(ix - s->x) * s->buf.w / s->w);
+			size_t k = (size_t)bv * s->buf.w + bu;
+			if (!s->mask || s->mask[k]) {
+				uint32_t sc = s->buf.px[k];
+				if (!(A.transparent && sc == A.bg))
+					c = sc;
+			}
 		}
-		for (int x = xs; x < xe; x++) {
-			uint32_t c = src[ix];
-			if (srow && ix >= s->x && ix < s->x + s->w) {
-				int bu = (int)((long long)(ix - s->x) * s->buf.w / s->w);
-				size_t k = (size_t)bv * s->buf.w + bu;
-				if (!s->mask || s->mask[k]) {
-					uint32_t sc = s->buf.px[k];
-					if (!(A.transparent && sc == A.bg))
-						c = sc;
-				}
-			}
-			if (grid && (gy || sub == 0))
-				c = C_SHADOW;
-			row[x] = c;
-			if (++sub == z) {
-				sub = 0;
-				ix++;
-			}
+		if (grid && (gy || sub == 0))
+			c = C_SHADOW;
+		row[x] = c;
+		if (++sub == z) {
+			sub = 0;
+			ix++;
 		}
 	}
-	ui_put_rgb(A.back, A.gc, A.vbuf, v.w, v.h, v.x, v.y);
+}
+
+static void draw_canvas(void)
+{
+	Rect v = A.view;
+	if (v.w <= 0 || v.h <= 0)
+		return;
+	size_t need = (size_t)v.w * v.h;
+	if (need > A.vbuf_cap) {
+		/* Short of memory, the view is drawn in bands of fewer rows. */
+		free(A.vbuf);
+		A.vbuf_cap = 0;
+		for (size_t n = need; n >= (size_t)v.w && !A.vbuf; n = n / v.w / 2 * v.w) {
+			A.vbuf = xmalloc(n * sizeof *A.vbuf);
+			if (A.vbuf)
+				A.vbuf_cap = n;
+		}
+		if (!A.vbuf) {
+			ui_fill(A.back, A.gc, v.x, v.y, v.w, v.h, C_WORKSPACE);
+			return;
+		}
+	}
+	int band = (int)(A.vbuf_cap / v.w < (size_t)v.h ? A.vbuf_cap / v.w : (size_t)v.h);
+	for (int y0 = 0; y0 < v.h; y0 += band) {
+		int n = v.h - y0 < band ? v.h - y0 : band;
+		for (int y = 0; y < n; y++)
+			canvas_row(y0 + y, A.vbuf + (size_t)y * v.w);
+		ui_put_rgb(A.back, A.gc, A.vbuf, v.w, n, v.x, v.y + y0);
+	}
 }
 
 static void dash_rect(int x, int y, int w, int h)
@@ -1633,7 +1750,12 @@ static void draw_viewbmp(void)
 	ui_fill(A.back, A.gc, 0, 0, A.ww, A.wh, 0x000000);
 	int w = A.img.w < A.ww ? A.img.w : A.ww, h = A.img.h < A.wh ? A.img.h : A.wh;
 	Image c = img_crop(&A.img, 0, 0, w, h, 0);
-	ui_put_rgb(A.back, A.gc, c.px, w, h, (A.ww - w) / 2, (A.wh - h) / 2);
+	if (c.px)
+		ui_put_rgb(A.back, A.gc, c.px, w, h, (A.ww - w) / 2, (A.wh - h) / 2);
+	else /* short of memory, row by row from the picture itself */
+		for (int y = 0; y < h; y++)
+			ui_put_rgb(A.back, A.gc, A.img.px + (size_t)y * A.img.w, w, 1, (A.ww - w) / 2,
+			           (A.wh - h) / 2 + y);
 	img_free(&c);
 }
 
@@ -1709,10 +1831,11 @@ static int wait_event(XEvent *ev, int ms)
 	}
 }
 
-static void clip_set(const Image *im)
+/* Takes over im. */
+static void clip_set(Image im)
 {
 	img_free(&A.clip);
-	A.clip = img_dup(im);
+	A.clip = im;
 	XSetSelectionOwner(X.dpy, X.clipboard, A.win, A.last_time);
 	if (XGetSelectionOwner(X.dpy, X.clipboard) != A.win)
 		XSetSelectionOwner(X.dpy, X.clipboard, A.win, CurrentTime);
@@ -1794,7 +1917,9 @@ static void on_selection_request(XSelectionRequestEvent *r)
 			long maxreq = XExtendedMaxRequestSize(X.dpy);
 			if (!maxreq)
 				maxreq = XMaxRequestSize(X.dpy);
-			if ((long)len < maxreq * 4 - 1024 && len <= INT_MAX) {
+			if (!data) {
+				/* out of memory: refused, property None */
+			} else if ((long)len < maxreq * 4 - 1024 && len <= INT_MAX) {
 				XChangeProperty(X.dpy, r->requestor, prop, r->target, 8, PropModeReplace, data, (int)len);
 				ev.property = prop;
 				free(data);
@@ -1824,6 +1949,9 @@ static void on_selection_request(XSelectionRequestEvent *r)
 	}
 }
 
+/* Set when a clipboard transfer failed for want of memory. */
+static int clip_nomem;
+
 static uint8_t *read_prop(Window w, Atom prop, size_t *len, Atom *type)
 {
 	unsigned char *data = NULL;
@@ -1835,9 +1963,12 @@ static uint8_t *read_prop(Window w, Atom prop, size_t *len, Atom *type)
 		return NULL;
 	*type = t;
 	size_t bytes = n * (fmt == 32 ? sizeof(long) : (size_t)fmt / 8);
-	uint8_t *r = malloc(bytes + 1);
-	if (!r)
-		abort();
+	uint8_t *r = xmalloc(bytes + 1);
+	if (!r) {
+		clip_nomem = 1;
+		XFree(data);
+		return NULL;
+	}
 	if (bytes)
 		memcpy(r, data, bytes);
 	*len = bytes;
@@ -1884,9 +2015,12 @@ static uint8_t *clip_request(Atom target, size_t *outlen, Atom *outtype)
 				ok = 1;
 				break;
 			}
-			uint8_t *grown = realloc(data, len + n);
-			if (!grown)
-				abort();
+			uint8_t *grown = xrealloc(data, len + n);
+			if (!grown) {
+				clip_nomem = 1;
+				free(chunk);
+				break;
+			}
 			data = grown;
 			memcpy(data + len, chunk, n);
 			len += n;
@@ -1904,13 +2038,15 @@ static uint8_t *clip_request(Atom target, size_t *outlen, Atom *outtype)
 	return data;
 }
 
-/* Fetches a picture from the CLIPBOARD owner as PNG or BMP, whichever it offers. */
+/* Fetches a picture from the CLIPBOARD owner as PNG or BMP, whichever it
+ * offers. Returns 1, 0 if there is none, or -1 if memory ran out. */
 static int clip_fetch(Image *out)
 {
 	if (A.clip_owned && A.clip.px) {
 		*out = img_dup(&A.clip);
-		return 1;
+		return out->px ? 1 : -1;
 	}
+	clip_nomem = 0;
 	if (XGetSelectionOwner(X.dpy, X.clipboard) == None)
 		return 0;
 	Atom want[4] = { X.mime_png, X.mime_bmp, XInternAtom(X.dpy, "image/x-bmp", False),
@@ -1944,8 +2080,10 @@ static int clip_fetch(Image *out)
 		free(data);
 		if (ok)
 			return 1;
+		if (!strncmp(err, NOMEM_MSG, strlen(NOMEM_MSG)))
+			clip_nomem = 1;
 	}
-	return 0;
+	return clip_nomem ? -1 : 0;
 }
 
 /* ---- file handling ---- */
@@ -2024,23 +2162,43 @@ static int load_file(const char *path)
 
 /* ---- image commands ---- */
 
-static void resize_canvas(int w, int h)
+/* Puts n, if there was memory for it, in place of the picture changed by
+ * an operation begun with push_undo; else drops the operation and
+ * returns 0. */
+static int replace_image(Image n)
 {
-	Image n = img_crop(&A.img, 0, 0, w, h, A.bg);
+	if (!n.px) {
+		drop_undo();
+		no_memory();
+		return 0;
+	}
 	img_free(&A.img);
 	A.img = n;
 	layout();
+	return 1;
 }
 
+static int resize_canvas(int w, int h)
+{
+	return replace_image(img_crop(&A.img, 0, 0, w, h, A.bg));
+}
+
+/* Takes over im. */
 static void paste_image(Image im)
 {
 	commit_all();
 	if (A.tool != T_SELECT && A.tool != T_FREESEL)
 		set_tool(T_SELECT);
-	push_undo();
+	if (!push_undo()) {
+		img_free(&im);
+		return;
+	}
 	/* A pasted image larger than the bitmap enlarges it, without asking. */
-	if (im.w > A.img.w || im.h > A.img.h)
-		resize_canvas(im.w > A.img.w ? im.w : A.img.w, im.h > A.img.h ? im.h : A.img.h);
+	if ((im.w > A.img.w || im.h > A.img.h) &&
+	    !resize_canvas(im.w > A.img.w ? im.w : A.img.w, im.h > A.img.h ? im.h : A.img.h)) {
+		img_free(&im);
+		return;
+	}
 	int x = (A.scrollx - MARGIN) / A.zoom, y = (A.scrolly - MARGIN) / A.zoom;
 	if (x < 0) x = 0;
 	if (y < 0) y = 0;
@@ -2057,38 +2215,52 @@ static Image transform(const Image *src, int op)
 	}
 }
 
+/* Out of memory, it leaves the selection as it was. */
 static void apply_to_selection(int op, int a, int b, int c, int d)
 {
 	Selection *s = &A.sel;
-	sel_lift(1);
-	sel_normalize();
-	Image m = s->mask ? image_from_mask(s->mask, s->buf.w, s->buf.h) : img_new(0, 0, 0);
-	Image nb, nm = { 0, 0, NULL };
+	if (!sel_lift(1) || !sel_normalize())
+		return;
+	if (op == 2) {
+		img_invert(&s->buf);
+		return;
+	}
+	/* The mask, as an image of 0 and 1, goes through the same steps. A
+	 * skew uncovers corners, so it makes a mask if there was none. */
+	int need_mask = s->mask || op == 1;
+	Image m = { 0, 0, NULL }, nb, nm = { 0, 0, NULL };
 	if (op == 0) {
 		nb = transform(&s->buf, a);
-		if (s->mask)
-			nm = transform(&m, a);
-	} else if (op == 1) {
+		if (s->mask) {
+			m = image_from_mask(s->mask, s->buf.w, s->buf.h);
+			if (m.px)
+				nm = transform(&m, a);
+		}
+	} else {
 		int w = s->buf.w * a / 100, h = s->buf.h * b / 100;
 		Image t = img_stretch(&s->buf, w, h);
-		nb = img_skew(&t, c, d, A.bg);
+		nb = t.px ? img_skew(&t, c, d, A.bg) : t;
 		img_free(&t);
-		Image full = s->mask ? img_dup(&m) : img_new(s->buf.w, s->buf.h, 1);
-		Image t2 = img_stretch(&full, w, h);
-		nm = img_skew(&t2, c, d, 0);
-		img_free(&t2);
-		img_free(&full);
-	} else {
-		nb = img_dup(&s->buf);
-		img_invert(&nb);
-		if (s->mask)
-			nm = img_dup(&m);
+		m = s->mask ? image_from_mask(s->mask, s->buf.w, s->buf.h) : img_new(s->buf.w, s->buf.h, 1);
+		if (m.px) {
+			Image t2 = img_stretch(&m, w, h);
+			if (t2.px)
+				nm = img_skew(&t2, c, d, 0);
+			img_free(&t2);
+		}
 	}
 	img_free(&m);
+	uint8_t *nmask = need_mask ? mask_from_image(&nm) : NULL;
+	img_free(&nm);
+	if (!nb.px || (need_mask && !nmask)) {
+		img_free(&nb);
+		free(nmask);
+		no_memory();
+		return;
+	}
 	img_free(&s->buf);
 	free(s->mask);
-	s->mask = nm.px ? mask_from_image(&nm) : NULL;
-	img_free(&nm);
+	s->mask = nmask;
 	s->buf = nb;
 	s->w = nb.w;
 	s->h = nb.h;
@@ -2104,11 +2276,8 @@ static void cmd_flip(void)
 		apply_to_selection(0, op, 0, 0, 0);
 		return;
 	}
-	push_undo();
-	Image n = transform(&A.img, op);
-	img_free(&A.img);
-	A.img = n;
-	layout();
+	if (push_undo())
+		replace_image(transform(&A.img, op));
 }
 
 static void cmd_stretch(void)
@@ -2122,13 +2291,12 @@ static void cmd_stretch(void)
 		apply_to_selection(1, sh, sv, kh, kv);
 		return;
 	}
-	push_undo();
+	if (!push_undo())
+		return;
 	Image t = img_stretch(&A.img, A.img.w * sh / 100, A.img.h * sv / 100);
-	Image n = img_skew(&t, kh, kv, A.bg);
+	Image n = t.px ? img_skew(&t, kh, kv, A.bg) : t;
 	img_free(&t);
-	img_free(&A.img);
-	A.img = n;
-	layout();
+	replace_image(n);
 }
 
 static void cmd_invert(void)
@@ -2138,8 +2306,8 @@ static void cmd_invert(void)
 		apply_to_selection(2, 0, 0, 0, 0);
 		return;
 	}
-	push_undo();
-	img_invert(&A.img);
+	if (push_undo())
+		img_invert(&A.img);
 }
 
 static void select_all(void)
@@ -2154,8 +2322,8 @@ static void clear_selection(void)
 {
 	if (!A.sel.active)
 		return;
-	if (!A.sel.lifted)
-		sel_lift(1);
+	if (!A.sel.lifted && !sel_lift(1))
+		return;
 	sel_free();
 }
 
@@ -2166,7 +2334,8 @@ static void cmd_undo(void)
 		text_end();
 		return;
 	}
-	poly_finish();
+	if (!poly_finish())
+		return; /* the polygon is gone already */
 	A.curve_stage = 0;
 	if (A.sel.active && !A.sel.lifted) {
 		sel_free();
@@ -2190,11 +2359,8 @@ static void cmd_redo(void)
 	if (!A.nredo)
 		return;
 	commit_all();
-	if (A.nundo == UNDO_LEVELS) {
-		img_free(&A.undo[0]);
-		memmove(A.undo, A.undo + 1, (UNDO_LEVELS - 1) * sizeof *A.undo);
-		A.nundo--;
-	}
+	if (A.nundo == UNDO_LEVELS)
+		drop_oldest_undo();
 	A.undo[A.nundo++] = A.img;
 	A.img = A.redo[--A.nredo];
 	A.dirty = 1;
@@ -2252,8 +2418,18 @@ static void do_cmd(int cmd)
 	switch (cmd) {
 	case CMD_NEW:
 		if (ask_save()) {
+			Image n = img_new(A.img.w, A.img.h, 0xFFFFFF);
+			if (!n.px) {
+				/* the old picture's history goes anyway */
+				clear_history();
+				n = img_new(A.img.w, A.img.h, 0xFFFFFF);
+			}
+			if (!n.px) {
+				no_memory();
+				break;
+			}
 			A.path[0] = 0;
-			reset_document(img_new(A.img.w, A.img.h, 0xFFFFFF));
+			reset_document(n);
 		}
 		break;
 	case CMD_OPEN: {
@@ -2276,16 +2452,20 @@ static void do_cmd(int cmd)
 	case CMD_COPY:
 	case CMD_CUT: {
 		Image im = sel_image();
-		clip_set(&im);
-		img_free(&im);
+		if (!im.px)
+			break;
+		clip_set(im);
 		if (cmd == CMD_CUT)
 			clear_selection();
 		break;
 	}
 	case CMD_PASTE: {
 		Image im;
-		if (clip_fetch(&im))
+		int r = clip_fetch(&im);
+		if (r > 0)
 			paste_image(im);
+		else if (r < 0)
+			no_memory();
 		else
 			message("The Clipboard does not contain a picture Paint can use.");
 		break;
@@ -2297,7 +2477,7 @@ static void do_cmd(int cmd)
 		if (dlg_file("Copy To", 2, p, sizeof p)) {
 			Image im = sel_image();
 			char err[PATH_MAX + 128];
-			if (img_save(p, &im, err, sizeof err) != 0)
+			if (im.px && img_save(p, &im, err, sizeof err) != 0)
 				message(err);
 			img_free(&im);
 		}
@@ -2337,16 +2517,14 @@ static void do_cmd(int cmd)
 	case CMD_ATTR: {
 		commit_all();
 		int w = A.img.w, h = A.img.h;
-		if (dlg_attributes(&w, &h) && (w != A.img.w || h != A.img.h)) {
-			push_undo();
+		if (dlg_attributes(&w, &h) && (w != A.img.w || h != A.img.h) && push_undo())
 			resize_canvas(w, h);
-		}
 		break;
 	}
 	case CMD_CLEARIMG:
 		commit_all();
-		push_undo();
-		draw_fill_rect(&A.img, 0, 0, A.img.w - 1, A.img.h - 1, A.bg);
+		if (push_undo())
+			draw_fill_rect(&A.img, 0, 0, A.img.w - 1, A.img.h - 1, A.bg);
 		break;
 	case CMD_OPAQUE:
 		A.transparent = !A.transparent;
@@ -2719,8 +2897,9 @@ static void tool_update(int ix, int iy, unsigned state)
 		curve_preview();
 		break;
 	case T_FREESEL:
-		if (ix != A.px || iy != A.py)
-			poly_add(ix, iy);
+		/* out of memory, the outline is dropped when the button is let go */
+		if ((ix != A.px || iy != A.py) && A.poly_ok)
+			A.poly_ok = poly_add(ix, iy);
 		break;
 	}
 	A.px = ix;
@@ -2778,7 +2957,8 @@ static void canvas_press(XButtonEvent *e)
 	int ch = canvas_handle_at(e->x, e->y);
 	int shd = (A.tool == T_SELECT || A.tool == T_FREESEL) ? sel_handle_at(e->x, e->y) : -1;
 	if (btn == Button1 && shd >= 0) {
-		sel_lift(1);
+		if (!sel_lift(1))
+			return;
 		A.drag = DRAG_SELSIZE;
 		A.drag_btn = btn;
 		A.handle = shd;
@@ -2807,10 +2987,10 @@ static void canvas_press(XButtonEvent *e)
 			if (e->state & ControlMask) {
 				if (A.sel.lifted)
 					sel_stamp();
-				else
-					sel_lift(0);
-			} else {
-				sel_lift(1);
+				else if (!sel_lift(0))
+					return;
+			} else if (!sel_lift(1)) {
+				return;
 			}
 			A.drag = DRAG_SELMOVE;
 			A.grab_x = ix - A.sel.x;
@@ -2822,9 +3002,13 @@ static void canvas_press(XButtonEvent *e)
 		if (A.tool == T_SELECT) {
 			A.drag = DRAG_MARQUEE;
 		} else {
-			A.drag = DRAG_TOOL;
 			A.npoly = 0;
-			poly_add(ix, iy);
+			if (!poly_add(ix, iy)) {
+				no_memory();
+				return;
+			}
+			A.poly_ok = 1;
+			A.drag = DRAG_TOOL;
 		}
 		return;
 	case T_TEXT:
@@ -2855,18 +3039,25 @@ static void canvas_press(XButtonEvent *e)
 		A.drag = DRAG_TOOL;
 		return;
 	case T_FILL:
-		push_undo();
-		flood_fill(&A.img, ix, iy, btn == Button1 ? A.fg : A.bg);
+		if (!push_undo())
+			return;
+		if (!flood_fill(&A.img, ix, iy, btn == Button1 ? A.fg : A.bg)) {
+			drop_undo();
+			no_memory();
+		}
 		return;
 	case T_POLYGON:
 		if (!A.poly_active) {
-			push_undo();
-			A.poly_active = 1;
 			A.npoly = 0;
+			if (!poly_add(ix, iy) || !poly_add(ix, iy)) {
+				no_memory();
+				return;
+			}
+			if (!push_undo())
+				return;
+			A.poly_active = 1;
 			A.poly_line = btn == Button1 ? A.fg : A.bg;
 			A.poly_fill = btn == Button1 ? A.bg : A.fg;
-			poly_add(ix, iy);
-			poly_add(ix, iy);
 		} else {
 			int fx = A.poly[0], fy = A.poly[1];
 			int lx = A.poly[2 * A.npoly - 2], ly = A.poly[2 * A.npoly - 1];
@@ -2880,14 +3071,18 @@ static void canvas_press(XButtonEvent *e)
 			}
 			(void)lx;
 			(void)ly;
-			poly_add(ix, iy);
+			if (!poly_add(ix, iy)) {
+				no_memory();
+				return;
+			}
 		}
 		A.drag = DRAG_TOOL;
 		poly_preview();
 		return;
 	case T_CURVE:
 		if (A.curve_stage == 0) {
-			push_undo();
+			if (!push_undo())
+				return;
 			A.curve_color = btn == Button1 ? A.fg : A.bg;
 			for (int i = 0; i < 4; i++) {
 				A.curve[2 * i] = ix;
@@ -2900,7 +3095,8 @@ static void canvas_press(XButtonEvent *e)
 	default:
 		break;
 	}
-	push_undo();
+	if (!push_undo())
+		return;
 	A.drag = DRAG_TOOL;
 	switch (A.tool) {
 	case T_PENCIL: img_put(&A.img, ix, iy, c_main()); break;
@@ -2991,6 +3187,11 @@ static void canvas_release(XButtonEvent *e)
 			set_tool(A.prev_tool);
 			break;
 		case T_FREESEL: {
+			if (!A.poly_ok) {
+				A.npoly = 0;
+				no_memory();
+				break;
+			}
 			if (A.npoly < 3)
 				break;
 			int l = INT_MAX, t = INT_MAX, r = INT_MIN, b = INT_MIN;
@@ -3008,7 +3209,10 @@ static void canvas_release(XButtonEvent *e)
 			if (r < l || b < t)
 				break;
 			uint8_t *m = polygon_mask(A.poly, A.npoly, l, t, r - l + 1, b - t + 1);
-			sel_create(l, t, r - l + 1, b - t + 1, m);
+			if (m)
+				sel_create(l, t, r - l + 1, b - t + 1, m);
+			else
+				no_memory();
 			A.npoly = 0;
 			break;
 		}
@@ -3023,6 +3227,10 @@ static void canvas_release(XButtonEvent *e)
 		case T_POLYGON:
 			break;
 		}
+		break;
+	case DRAG_SELSIZE:
+		/* Resample now, while a message about memory can be shown. */
+		sel_normalize();
 		break;
 	case DRAG_MARQUEE: {
 		int l = A.ax < A.px ? A.ax : A.px, t = A.ay < A.py ? A.ay : A.py;
@@ -3050,10 +3258,8 @@ static void canvas_release(XButtonEvent *e)
 		break;
 	}
 	case DRAG_CANVAS:
-		if (A.canvas_w != A.img.w || A.canvas_h != A.img.h) {
-			push_undo();
+		if ((A.canvas_w != A.img.w || A.canvas_h != A.img.h) && push_undo())
 			resize_canvas(A.canvas_w, A.canvas_h);
-		}
 		break;
 	}
 	(void)ix;
@@ -3508,8 +3714,8 @@ static void on_key(XKeyEvent *e)
 	}
 	if (!alt && tool_key(XLookupKeysym(e, 0), shift))
 		return;
-	if (A.sel.active && (ks == XK_Left || ks == XK_Right || ks == XK_Up || ks == XK_Down)) {
-		sel_lift(1);
+	if (A.sel.active && (ks == XK_Left || ks == XK_Right || ks == XK_Up || ks == XK_Down) &&
+	    sel_lift(1)) {
 		A.sel.x += ks == XK_Left ? -1 : ks == XK_Right ? 1 : 0;
 		A.sel.y += ks == XK_Up ? -1 : ks == XK_Down ? 1 : 0;
 	}
@@ -3634,6 +3840,10 @@ int main(int argc, char **argv)
 	srand(seed ? (unsigned)strtoul(seed, NULL, 10) : (unsigned)time(NULL));
 
 	A.img = img_new(DEFAULT_W, DEFAULT_H, 0xFFFFFF);
+	if (!A.img.px) {
+		fprintf(stderr, "mspaint: not enough memory\n");
+		return 1;
+	}
 	memcpy(A.pal, default_palette, sizeof A.pal);
 	for (int i = 0; i < 16; i++)
 		A.custom[i] = 0xFFFFFF;

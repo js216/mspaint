@@ -7,8 +7,10 @@
 
 static int failures;
 
-/* Allocations above 64 MB fail instead of succeeding, so a decoder that
- * grows a buffer without bound shows up as a failed check. */
+/* Paint's own allocations of 64 MB or more fail, through the hook in
+ * alloc.c that main sets up, so a decoder that grows a buffer without
+ * bound shows up as a failed check. Anything else that big fails here
+ * too, with a warning from the sanitizer. */
 const char *__asan_default_options(void);
 const char *__asan_default_options(void)
 {
@@ -317,8 +319,38 @@ static void test_drawing(void)
 	img_free(&b);
 }
 
+/* Out of memory (allocations of 64 MB or more fail here, see main), the
+ * image functions return px NULL and the
+ * others report failure; they used to abort. */
+static void test_out_of_memory(void)
+{
+	Image big = img_new(8192, 4096, 0);
+	CHECK(!big.px);
+	Image src = img_new(8192, 1024, 0);
+	CHECK(src.px != NULL);
+	if (src.px) {
+		Image s = img_stretch(&src, 8192, 4096);
+		CHECK(!s.px);
+		Image r = img_skew(&src, 0, 80, 0);
+		CHECK(!r.px);
+		Image c = img_crop(&src, 0, 0, 8192, 4096, 0);
+		CHECK(!c.px);
+	}
+	img_free(&src);
+	int tri[6] = { 0, 0, 9000, 0, 0, 9000 };
+	CHECK(polygon_mask(tri, 3, 0, 0, 9000, 9000) == NULL);
+	char err[256];
+	uint8_t b[64];
+	Image im;
+	size_t len = make_bmp(b, 8192, 4096, 24, 0, 0, NULL, 1);
+	CHECK(bmp_decode(b, len, &im, err, sizeof err) != 0 &&
+	      !strncmp(err, NOMEM_MSG, strlen(NOMEM_MSG)));
+}
+
 int main(void)
 {
+	/* "/" always exists, so the hook is always on */
+	setenv("MSPAINT_ALLOC_FAIL", "67108864:0:/", 1);
 	test_codecs();
 	test_bmp_headers();
 	test_png_bomb();
@@ -326,6 +358,7 @@ int main(void)
 	test_load_endless();
 	test_transforms();
 	test_drawing();
+	test_out_of_memory();
 	if (failures) {
 		printf("unit: %d check(s) failed\n", failures);
 		return 1;

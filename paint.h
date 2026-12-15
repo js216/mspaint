@@ -5,6 +5,14 @@
 #include <stddef.h>
 #include <X11/Xlib.h>
 
+/* ---- memory (alloc.c): like malloc and friends, NULL when out ---- */
+
+void *xmalloc(size_t n);
+/* how messages about it begin */
+#define NOMEM_MSG "There is not enough memory"
+void *xcalloc(size_t n, size_t size);
+void *xrealloc(void *p, size_t n);
+
 /* ---- images: 0x00RRGGBB pixels, row-major ---- */
 
 typedef struct {
@@ -17,6 +25,8 @@ typedef struct {
 #define IMG_MAX 16384
 #define IMG_FILE_MAX ((size_t)IMG_MAX * IMG_MAX * 8 + ((size_t)1 << 20))
 
+/* Functions returning an Image return one with px NULL when there is no
+ * memory for it. */
 Image img_new(int w, int h, uint32_t fill);
 Image img_dup(const Image *src);
 void img_free(Image *im);
@@ -51,14 +61,16 @@ void draw_eraser(Image *im, int x, int y, int size, uint32_t c);
 void draw_eraser_line(Image *im, int x0, int y0, int x1, int y1, int size, uint32_t c);
 void draw_color_eraser_line(Image *im, int x0, int y0, int x1, int y1, int size,
                             uint32_t from, uint32_t to);
+/* draw_polygon and flood_fill return 0, having done nothing or part of
+ * their work, when out of memory; polygon_mask returns NULL. */
 void draw_shape(Image *im, int kind, int x0, int y0, int x1, int y1, int width,
                 int mode, uint32_t line, uint32_t fill);
-void draw_polygon(Image *im, const int *xy, int n, int width, int mode,
-                  uint32_t line, uint32_t fill);
+int draw_polygon(Image *im, const int *xy, int n, int width, int mode,
+                 uint32_t line, uint32_t fill);
 void draw_polyline(Image *im, const int *xy, int n, int width, uint32_t c);
 void draw_bezier(Image *im, const int *xy4, int width, uint32_t c);
 void draw_spray(Image *im, int x, int y, int radius, int count, uint32_t c);
-void flood_fill(Image *im, int x, int y, uint32_t c);
+int flood_fill(Image *im, int x, int y, uint32_t c);
 uint8_t *polygon_mask(const int *xy, int n, int ox, int oy, int w, int h);
 
 Image img_flip_h(const Image *src);

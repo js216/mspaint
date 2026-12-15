@@ -482,15 +482,23 @@ void ui_put_rgb(Drawable d, GC gc, const uint32_t *px, int w, int h, int dx, int
 		XPutImage(X.dpy, d, gc, xi, 0, 0, dx, dy, w, h);
 	} else {
 		/* Other depths (16-bit displays) and byte orders: let Xlib pack
-		 * each pixel in the server's format. */
-		xi->data = malloc((size_t)xi->bytes_per_line * h);
-		if (!xi->data)
-			abort();
-		for (int y = 0; y < h; y++)
-			for (int x = 0; x < w; x++)
-				XPutPixel(xi, x, y, pix(px[(size_t)y * w + x]));
-		XPutImage(X.dpy, d, gc, xi, 0, 0, dx, dy, w, h);
-		free(xi->data);
+		 * each pixel in the server's format, in bands as tall as memory
+		 * allows. */
+		int bh = h;
+		char *buf;
+		while (!(buf = xmalloc((size_t)xi->bytes_per_line * bh)) && bh > 1)
+			bh = (bh + 1) / 2;
+		if (buf) {
+			xi->data = buf;
+			for (int y0 = 0; y0 < h; y0 += bh) {
+				int n = h - y0 < bh ? h - y0 : bh;
+				for (int y = 0; y < n; y++)
+					for (int x = 0; x < w; x++)
+						XPutPixel(xi, x, y, pix(px[(size_t)(y0 + y) * w + x]));
+				XPutImage(X.dpy, d, gc, xi, 0, 0, dx, dy + y0, w, n);
+			}
+			free(buf);
+		}
 	}
 	xi->data = NULL;
 	XDestroyImage(xi);
