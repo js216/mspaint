@@ -2154,8 +2154,11 @@ static void cmd_undo(void)
 		sel_free();
 		return;
 	}
+	/* A floating selection belongs to the state being undone: stamp it,
+	 * so that Redo brings back the moved or pasted pixels, not just the
+	 * hole they left. */
 	if (A.sel.active)
-		sel_free();
+		sel_commit();
 	if (!A.nundo)
 		return;
 	A.redo[A.nredo++] = A.img;
