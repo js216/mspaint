@@ -277,6 +277,8 @@ static struct {
 		char *s;
 		size_t len, cap, caret;
 		Image base;
+		TextLine *lines; /* layout, from text_layout */
+		int caplines;
 	} text;
 	int family, fsize, fbold, fitalic, funder;
 	int fontbar_x, fontbar_y; /* floating Fonts palette, relative to the workspace */
@@ -706,7 +708,9 @@ static int text_line_h(void)
 	return A.tfont->ascent + A.tfont->descent;
 }
 
-static int text_layout(TextLine *L, int max)
+/* Breaks the text into lines in A.text.lines and returns their number.
+ * If the array cannot grow, the lines past its end are left out. */
+static int text_layout(void)
 {
 	int n = 0;
 	size_t i = 0, len = A.text.len;
@@ -725,9 +729,17 @@ static int text_layout(TextLine *L, int max)
 		}
 		if (i < len && s[i] != '\n' && have_brk)
 			i = brk;
-		if (n < max) {
-			L[n].start = start;
-			L[n].len = i - start;
+		if (n == A.text.caplines) {
+			int cap = A.text.caplines ? 2 * A.text.caplines : 64;
+			TextLine *g = realloc(A.text.lines, cap * sizeof *g);
+			if (g) {
+				A.text.lines = g;
+				A.text.caplines = cap;
+			}
+		}
+		if (n < A.text.caplines) {
+			A.text.lines[n].start = start;
+			A.text.lines[n].len = i - start;
 			n++;
 		}
 		if (i < len && s[i] == '\n') {
@@ -743,14 +755,13 @@ static int text_layout(TextLine *L, int max)
 static void text_render(void)
 {
 	memcpy(A.img.px, A.text.base.px, (size_t)A.img.w * A.img.h * sizeof *A.img.px);
-	TextLine L[512];
-	int n = text_layout(L, 512), lh = text_line_h();
-	int need = n * lh + 2;
-	if (A.text.h < need) {
-		A.text.h = need;
-		if (A.text.y + A.text.h > A.img.h)
-			A.text.h = A.img.h - A.text.y;
-	}
+	int n = text_layout(), lh = text_line_h();
+	const TextLine *L = A.text.lines;
+	long long need = (long long)n * lh + 2;
+	if (need > A.img.h - A.text.y)
+		need = A.img.h - A.text.y;
+	if (A.text.h < need)
+		A.text.h = (int)need;
 	int w = A.text.w, h = A.text.h;
 	if (!A.transparent)
 		draw_fill_rect(&A.img, A.text.x, A.text.y, A.text.x + w - 1, A.text.y + h - 1, A.bg);
@@ -762,7 +773,9 @@ static void text_render(void)
 	XFillRectangle(X.dpy, pm, g1, 0, 0, w, h);
 	XSetForeground(X.dpy, g1, 1);
 	XSetFont(X.dpy, g1, A.tfont->fid);
-	for (int k = 0; k < n; k++) {
+	/* Lines below the box are clipped; stop there, before their
+	 * coordinates outgrow X's 16 bits. */
+	for (int k = 0; k < n && k * lh < h; k++) {
 		int y = 1 + k * lh + A.tfont->ascent;
 		XDrawString(X.dpy, pm, g1, 1, y, A.text.s + L[k].start, (int)L[k].len);
 		if (A.funder) {
@@ -833,8 +846,13 @@ static void text_insert(const char *s, size_t n)
 
 static void text_caret_pos(int *cx, int *cy)
 {
-	TextLine L[512];
-	int n = text_layout(L, 512), k = 0;
+	int n = text_layout(), k = 0;
+	const TextLine *L = A.text.lines;
+	if (!n) {
+		*cx = A.text.x + 1;
+		*cy = A.text.y + 1;
+		return;
+	}
 	for (int i = 0; i < n; i++)
 		if (L[i].start <= A.text.caret)
 			k = i;
