@@ -303,6 +303,7 @@ static struct {
 
 static void redraw(void);
 static void commit_all(void);
+static void tool_cancel(void);
 
 /* ---- helpers ---- */
 
@@ -2151,6 +2152,10 @@ static void do_cmd(int cmd)
 	}
 	if (!cmd_enabled(cmd))
 		return;
+	/* Commands that arrive mid-drag, such as closing the window, end it
+	 * first, like the other mouse button does. */
+	if (A.drag != DRAG_NONE)
+		tool_cancel();
 	switch (cmd) {
 	case CMD_NEW:
 		if (ask_save()) {
@@ -3324,6 +3329,14 @@ static void on_key(XKeyEvent *e)
 		menu_key(ks, txt, n);
 		return;
 	}
+	/* While a mouse button draws, moves or resizes something, the only key
+	 * is Esc to cancel: a command now would change the picture or the undo
+	 * history under the drag, which then restores from a base that is gone. */
+	if (A.drag != DRAG_NONE) {
+		if (ks == XK_Escape)
+			tool_cancel();
+		return;
+	}
 	if (alt && ks == XK_F4) {
 		do_cmd(CMD_EXIT);
 		return;
@@ -3383,9 +3396,7 @@ static void on_key(XKeyEvent *e)
 		return;
 	}
 	if (ks == XK_Escape) {
-		if (A.drag != DRAG_NONE)
-			tool_cancel();
-		else if (A.poly_active)
+		if (A.poly_active)
 			poly_finish();
 		else if (A.curve_stage)
 			A.curve_stage = 0;
