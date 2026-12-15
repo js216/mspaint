@@ -144,3 +144,45 @@ xvfb_alive() {
 		[ "$({ tr -d ' \n' <"/tmp/.X${2#:}-lock"; } 2>/dev/null)" = "$1" ] &&
 		DISPLAY=$2 timeout 5 xdotool getdisplaygeometry >/dev/null 2>&1
 }
+
+# lock_take DIR POLL TRIES: waits until this process holds the lock DIR,
+# checking every POLL seconds, at most TRIES times. A held lock is a
+# directory with one file, named by its holder's process id. It is taken
+# by renaming a directory prepared with our own file onto DIR, which the
+# kernel does only if DIR is missing or empty: two processes can never
+# both succeed. A holder that died leaves its file; removing that file by
+# name frees the lock, and cannot touch the file of a newer holder.
+lock_take() {
+	mine="$1.new.$$"
+	rm -rf "$mine"
+	mkdir "$mine" && : >"$mine/$$" || return 1
+	n=0
+	until mv -T "$mine" "$1" 2>/dev/null; do
+		holder=
+		for f in "$1"/*; do
+			p=${f##*/}
+			case $p in '' | *[!0-9]*) continue ;; esac
+			if kill -0 "$p" 2>/dev/null || [ -d "/proc/$p" ]; then
+				holder=$p
+			else
+				rm -f "$f"
+			fi
+		done
+		n=$((n + 1))
+		if [ "$n" -gt "$3" ]; then
+			echo "lock_take: $1 is still held by ${holder:-?}, giving up" >&2
+			rm -rf "$mine"
+			return 1
+		fi
+		[ "$n" -eq 1 ] && [ -n "$holder" ] &&
+			echo "waiting for another test run (pid $holder) to finish" >&2
+		sleep "$2"
+	done
+}
+
+# lock_release DIR: gives up the lock taken by lock_take
+lock_release() {
+	rm -f "$1/$$"
+	rmdir "$1" 2>/dev/null
+	return 0
+}

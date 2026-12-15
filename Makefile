@@ -39,6 +39,7 @@ tests/mspaint-asan: $(SRCS) paint.h
 test: tests/unit tests/imgdump tests/xgone tests/mspaint-asan
 	tests/unit
 	tests/formats.sh
+	tests/lock.sh
 	MSPAINT_BIN=tests/mspaint-asan tests/run.sh
 
 # rewrite tests/ref after an intended change to how the program looks

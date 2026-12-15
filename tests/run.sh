@@ -18,26 +18,10 @@ done
 . ./lib.sh
 
 # Paint runs in $FILES, the same path whatever the checkout, as dialogs and
-# messages show it. One run at a time has it: the lock is a directory
-# holding the owner's process id, taken over when that process is gone.
+# messages show it, so one run at a time has it (lock_take in lib.sh).
 FILES=/tmp/mspaint-tests/files
 LOCK=/tmp/mspaint-tests.lock
-i=0
-until mkdir "$LOCK" 2>/dev/null; do
-	pid=$(cat "$LOCK/pid" 2>/dev/null)
-	if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then
-		rm -rf "$LOCK"
-		continue
-	fi
-	[ $i -eq 0 ] && echo "run.sh: waiting for another test run (pid ${pid:-?}) to finish" >&2
-	i=$((i + 1))
-	if [ $i -gt 1800 ]; then
-		echo "run.sh: $LOCK is still held, giving up" >&2
-		exit 2
-	fi
-	sleep 1
-done
-echo $$ >"$LOCK/pid"
+lock_take "$LOCK" 1 1800 || exit 2
 rm -rf /tmp/mspaint-tests
 mkdir -p "$FILES"
 
@@ -45,7 +29,8 @@ XVFB=
 cleanup() {
 	stop_app
 	[ -n "$XVFB" ] && kill "$XVFB" 2>/dev/null
-	rm -rf /tmp/mspaint-tests "$LOCK"
+	rm -rf /tmp/mspaint-tests
+	lock_release "$LOCK"
 }
 trap cleanup EXIT
 trap 'exit 1' INT TERM
