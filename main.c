@@ -1408,7 +1408,7 @@ static void draw_canvas(void)
 
 static void dash_rect(int x, int y, int w, int h)
 {
-	if (w <= 0 || h <= 0)
+	if (w <= 0 || h <= 0 || !ui_clip(&x, &y, &w, &h))
 		return;
 	static const char dashes[2] = { 4, 4 };
 	XSetLineAttributes(X.dpy, A.gc, 1, LineDoubleDash, CapButt, JoinMiter);

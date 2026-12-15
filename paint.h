@@ -134,6 +134,7 @@ extern XCtx X;
 
 unsigned long pix(uint32_t rgb);
 void ui_init_ctx(void);
+int ui_clip(int *x, int *y, int *w, int *h);
 void ui_fill(Drawable d, GC gc, int x, int y, int w, int h, uint32_t c);
 void ui_line(Drawable d, GC gc, int x0, int y0, int x1, int y1, uint32_t c);
 void ui_hline(Drawable d, GC gc, int x0, int x1, int y, uint32_t c);

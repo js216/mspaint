@@ -83,9 +83,29 @@ void ui_init_ctx(void)
 int ui_font_ascent(void) { return X.font->ascent; }
 int ui_font_height(void) { return X.font->ascent + X.font->descent; }
 
+/* X coordinates are 16-bit, so a rectangle far outside every drawable (the
+ * edge of a big picture at a high zoom) would wrap around onto it. Clips
+ * the rectangle to -2..32766, which keeps every visible pixel in place and
+ * puts cut-off edges out of sight. Returns 0 if nothing is left. */
+int ui_clip(int *x, int *y, int *w, int *h)
+{
+	long long x0 = *x, y0 = *y, x1 = x0 + *w, y1 = y0 + *h;
+	if (x0 < -2) x0 = -2;
+	if (y0 < -2) y0 = -2;
+	if (x1 > 32766) x1 = 32766;
+	if (y1 > 32766) y1 = 32766;
+	if (x1 <= x0 || y1 <= y0)
+		return 0;
+	*x = (int)x0;
+	*y = (int)y0;
+	*w = (int)(x1 - x0);
+	*h = (int)(y1 - y0);
+	return 1;
+}
+
 void ui_fill(Drawable d, GC gc, int x, int y, int w, int h, uint32_t c)
 {
-	if (w <= 0 || h <= 0)
+	if (w <= 0 || h <= 0 || !ui_clip(&x, &y, &w, &h))
 		return;
 	XSetForeground(X.dpy, gc, pix(c));
 	XFillRectangle(X.dpy, d, gc, x, y, w, h);
