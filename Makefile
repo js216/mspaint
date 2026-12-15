@@ -16,7 +16,7 @@ install: mspaint
 	install -Dm755 mspaint $(DESTDIR)$(PREFIX)/bin/mspaint
 
 clean:
-	rm -f mspaint $(OBJS) tests/unit tests/imgdump tests/mspaint-asan
+	rm -f mspaint $(OBJS) tests/unit tests/imgdump tests/xgone tests/mspaint-asan
 	rm -rf tests/out
 
 SRCS = $(OBJS:.o=.c)
@@ -29,11 +29,14 @@ tests/unit: tests/unit.c $(LIBSRCS) paint.h
 tests/imgdump: tests/imgdump.c $(LIBSRCS) paint.h
 	$(CC) $(CFLAGS) -I. -o $@ tests/imgdump.c $(LIBSRCS) -lm
 
+tests/xgone: tests/xgone.c
+	$(CC) $(CFLAGS) -o $@ tests/xgone.c -lX11
+
 tests/mspaint-asan: $(SRCS) paint.h
 	$(CC) $(CFLAGS) $(SANFLAGS) -o $@ $(SRCS) $(LDLIBS)
 
 # unit and format checks, then the GUI scenarios under the sanitizers
-test: tests/unit tests/imgdump tests/mspaint-asan
+test: tests/unit tests/imgdump tests/xgone tests/mspaint-asan
 	tests/unit
 	tests/formats.sh
 	MSPAINT_BIN=tests/mspaint-asan tests/run.sh

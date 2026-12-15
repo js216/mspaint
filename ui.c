@@ -3,11 +3,49 @@
 #include <string.h>
 
 #include <X11/Xatom.h>
+#include <X11/Xproto.h>
 #include <X11/Xutil.h>
 
 #include "paint.h"
 
 XCtx X;
+
+static XErrorHandler default_handler;
+static int trapping, trapped;
+
+/* Xlib's default handler ends the program on any error. Two kinds are
+ * expected and survivable:
+ * - SetInputFocus fails with BadMatch when its window is not viewable. Dialogs
+ *   check that first, but the window manager may still unmap the window (or
+ *   its frame) before the server sees the request.
+ * - Requests on other clients' windows, such as answering a clipboard
+ *   request, fail when the client has gone in the meantime; they run
+ *   between ui_trap_errors and ui_untrap_errors. */
+static int ui_x_error(Display *dpy, XErrorEvent *e)
+{
+	if (trapping) {
+		trapped = 1;
+		return 0;
+	}
+	if (e->request_code == X_SetInputFocus && e->error_code == BadMatch)
+		return 0;
+	return default_handler(dpy, e);
+}
+
+void ui_trap_errors(void)
+{
+	XSync(X.dpy, False);
+	trapping = 1;
+	trapped = 0;
+}
+
+/* Returns whether a request since ui_trap_errors failed. */
+int ui_untrap_errors(void)
+{
+	XSync(X.dpy, False);
+	trapping = 0;
+	return trapped;
+}
 
 static unsigned long rmask, gmask, bmask;
 static int rshift, gshift, bshift, rbits, gbits, bbits, standard_masks;
@@ -78,6 +116,7 @@ void ui_init_ctx(void)
 	X.mime_bmp = XInternAtom(X.dpy, "image/bmp", False);
 	X.xa_atom = XA_ATOM;
 	X.prop = XInternAtom(X.dpy, "MSPAINT_SELECTION", False);
+	default_handler = XSetErrorHandler(ui_x_error);
 }
 
 int ui_font_ascent(void) { return X.font->ascent; }

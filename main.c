@@ -1712,6 +1712,8 @@ static void on_selection_request(XSelectionRequestEvent *r)
 	ev.time = r->time;
 	ev.property = None;
 	Atom prop = r->property ? r->property : r->target;
+	/* The requestor may be gone by now; that must not end Paint. */
+	ui_trap_errors();
 	if (r->selection == X.clipboard && A.clip.px) {
 		if (r->target == X.targets) {
 			Atom t[3] = { X.targets, X.mime_png, X.mime_bmp };
@@ -1731,7 +1733,7 @@ static void on_selection_request(XSelectionRequestEvent *r)
 		}
 	}
 	XSendEvent(X.dpy, r->requestor, False, 0, (XEvent *)&ev);
-	XFlush(X.dpy);
+	ui_untrap_errors();
 }
 
 static uint8_t *read_prop(Window w, Atom prop, size_t *len, Atom *type)

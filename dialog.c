@@ -10,7 +10,6 @@
 #include <unistd.h>
 
 #include <X11/Xatom.h>
-#include <X11/Xproto.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
@@ -59,29 +58,16 @@ static Window owner;
 static Dialog *stack[8];
 static int nstack;
 
-static XErrorHandler default_handler;
-
-/* SetInputFocus fails with BadMatch when its window is not viewable. The
- * take_focus() check below rules that out at the moment of the call, but the
- * window manager may still unmap the window (or a frame around it) before
- * the server sees the request, so that one error is not fatal. */
-static int on_x_error(Display *dpy, XErrorEvent *e)
-{
-	if (e->request_code == X_SetInputFocus && e->error_code == BadMatch)
-		return 0;
-	return default_handler(dpy, e);
-}
-
 void dlg_init(Window w)
 {
 	owner = w;
-	default_handler = XSetErrorHandler(on_x_error);
 }
 
 /* Gives w the input focus if it can take it: only a viewable window can,
  * and the main window is not yet mapped while a picture named on the
  * command line loads, nor is a dialog whose frame the window manager has
- * not mapped yet. Returns whether the focus was set. */
+ * not mapped yet (ui_x_error covers the window being unmapped after this
+ * check). Returns whether the focus was set. */
 static int take_focus(Window w)
 {
 	XWindowAttributes wa;
