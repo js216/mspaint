@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include <X11/Xatom.h>
+#include <X11/Xproto.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
 
@@ -58,9 +59,36 @@ static Window owner;
 static Dialog *stack[8];
 static int nstack;
 
+static XErrorHandler default_handler;
+
+/* SetInputFocus fails with BadMatch when its window is not viewable. The
+ * take_focus() check below rules that out at the moment of the call, but the
+ * window manager may still unmap the window (or a frame around it) before
+ * the server sees the request, so that one error is not fatal. */
+static int on_x_error(Display *dpy, XErrorEvent *e)
+{
+	if (e->request_code == X_SetInputFocus && e->error_code == BadMatch)
+		return 0;
+	return default_handler(dpy, e);
+}
+
 void dlg_init(Window w)
 {
 	owner = w;
+	default_handler = XSetErrorHandler(on_x_error);
+}
+
+/* Gives w the input focus if it can take it: only a viewable window can,
+ * and the main window is not yet mapped while a picture named on the
+ * command line loads, nor is a dialog whose frame the window manager has
+ * not mapped yet. Returns whether the focus was set. */
+static int take_focus(Window w)
+{
+	XWindowAttributes wa;
+	if (!w || !XGetWindowAttributes(X.dpy, w, &wa) || wa.map_state != IsViewable)
+		return 0;
+	XSetInputFocus(X.dpy, w, RevertToParent, CurrentTime);
+	return 1;
 }
 
 static Widget *add(Dialog *d, int type, int x, int y, int w, int h, const char *text)
@@ -711,7 +739,7 @@ static int run(Dialog *d)
 	stack[nstack++] = d;
 	XMapRaised(X.dpy, d->win);
 
-	int mapped = 0;
+	int focused = 0;
 	while (!d->done) {
 		XEvent ev;
 		XNextEvent(X.dpy, &ev);
@@ -730,14 +758,14 @@ static int run(Dialog *d)
 		}
 		switch (ev.type) {
 		case Expose:
+			if (!focused)
+				focused = take_focus(d->win);
 			if (ev.xexpose.count == 0)
 				redraw(d);
 			break;
 		case MapNotify:
-			if (!mapped) {
-				mapped = 1;
-				XSetInputFocus(X.dpy, d->win, RevertToParent, CurrentTime);
-			}
+			if (!focused)
+				focused = take_focus(d->win);
 			break;
 		case ButtonPress:
 			on_press(d, &ev.xbutton);
@@ -766,9 +794,7 @@ static int run(Dialog *d)
 		}
 	}
 	nstack--;
-	Window back_to = nstack ? stack[nstack - 1]->win : owner;
-	if (back_to)
-		XSetInputFocus(X.dpy, back_to, RevertToParent, CurrentTime);
+	take_focus(nstack ? stack[nstack - 1]->win : owner);
 	XFreePixmap(X.dpy, d->back);
 	XFreeGC(X.dpy, d->gc);
 	XDestroyWindow(X.dpy, d->win);
