@@ -1700,6 +1700,56 @@ static void clip_set(const Image *im)
 	A.clip_owned = XGetSelectionOwner(X.dpy, X.clipboard) == A.win;
 }
 
+/* Clipboard data too big for one request goes out in INCR chunks, each
+ * written when the requestor has deleted the one before (ICCCM 2.7.2). */
+#define INCR_CHUNK (256 * 1024)
+#define MAX_INCR 8
+
+static struct incr {
+	Window w;
+	Atom prop, target;
+	uint8_t *data;
+	size_t len, pos;
+} incrs[MAX_INCR];
+
+static void incr_end(struct incr *t)
+{
+	ui_trap_errors();
+	XSelectInput(X.dpy, t->w, NoEventMask);
+	ui_untrap_errors();
+	free(t->data);
+	memset(t, 0, sizeof *t);
+}
+
+/* Sends the next chunk once the requestor has taken the last one; a
+ * zero-length chunk ends the transfer. */
+static void incr_event(XEvent *ev)
+{
+	for (int i = 0; i < MAX_INCR; i++) {
+		struct incr *t = &incrs[i];
+		if (!t->w || ev->xany.window != t->w)
+			continue;
+		if (ev->type == DestroyNotify) {
+			free(t->data);
+			memset(t, 0, sizeof *t);
+			return;
+		}
+		if (ev->type != PropertyNotify || ev->xproperty.atom != t->prop ||
+		    ev->xproperty.state != PropertyDelete)
+			continue;
+		size_t n = t->len - t->pos < INCR_CHUNK ? t->len - t->pos : INCR_CHUNK;
+		ui_trap_errors();
+		XChangeProperty(X.dpy, t->w, t->prop, t->target, 8, PropModeReplace, t->data + t->pos, (int)n);
+		int failed = ui_untrap_errors();
+		if (n == 0 || failed) {
+			incr_end(t);
+			return;
+		}
+		t->pos += n;
+		return;
+	}
+}
+
 static void on_selection_request(XSelectionRequestEvent *r)
 {
 	XSelectionEvent ev;
@@ -1725,15 +1775,34 @@ static void on_selection_request(XSelectionRequestEvent *r)
 			long maxreq = XExtendedMaxRequestSize(X.dpy);
 			if (!maxreq)
 				maxreq = XMaxRequestSize(X.dpy);
-			if ((long)len < maxreq * 4 - 1024) {
+			if ((long)len < maxreq * 4 - 1024 && len <= INT_MAX) {
 				XChangeProperty(X.dpy, r->requestor, prop, r->target, 8, PropModeReplace, data, (int)len);
 				ev.property = prop;
+				free(data);
+			} else {
+				struct incr *t = NULL;
+				for (int i = 0; i < MAX_INCR && !t; i++)
+					if (!incrs[i].w)
+						t = &incrs[i];
+				if (t) {
+					*t = (struct incr){ r->requestor, prop, r->target, data, len, 0 };
+					XSelectInput(X.dpy, r->requestor, PropertyChangeMask | StructureNotifyMask);
+					long size = (long)len;
+					XChangeProperty(X.dpy, r->requestor, prop, X.incr, 32, PropModeReplace,
+					                (unsigned char *)&size, 1);
+					ev.property = prop;
+				} else {
+					free(data);
+				}
 			}
-			free(data);
 		}
 	}
 	XSendEvent(X.dpy, r->requestor, False, 0, (XEvent *)&ev);
-	ui_untrap_errors();
+	if (ui_untrap_errors()) {
+		for (int i = 0; i < MAX_INCR; i++)
+			if (incrs[i].w == r->requestor)
+				incr_end(&incrs[i]);
+	}
 }
 
 static uint8_t *read_prop(Window w, Atom prop, size_t *len, Atom *type)
@@ -3450,6 +3519,10 @@ void app_background_event(XEvent *ev)
 	case SelectionClear:
 		if (ev->xselectionclear.selection == X.clipboard)
 			A.clip_owned = 0;
+		break;
+	case PropertyNotify:
+	case DestroyNotify:
+		incr_event(ev);
 		break;
 	}
 }
