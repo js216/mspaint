@@ -1558,7 +1558,8 @@ static int cmd_enabled(int cmd)
 	case CMD_COPY:
 	case CMD_CLEARSEL:
 	case CMD_COPYTO: return A.sel.active;
-	case CMD_PASTE: return A.clip.px != NULL || XGetSelectionOwner(X.dpy, X.clipboard) != None;
+	/* Our own copy counts only while we own the CLIPBOARD (clip_fetch). */
+	case CMD_PASTE: return XGetSelectionOwner(X.dpy, X.clipboard) != None;
 	case CMD_GRID: return A.zoom >= 4;
 	case CMD_ZIN: return A.zoom < zoom_levels[NZOOM - 1];
 	case CMD_ZOUT: return A.zoom > zoom_levels[0];
