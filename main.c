@@ -1521,6 +1521,7 @@ static void draw_canvas(void)
 	if (need > A.vbuf_cap) {
 		/* Short of memory, the view is drawn in bands of fewer rows. */
 		free(A.vbuf);
+		A.vbuf = NULL;
 		A.vbuf_cap = 0;
 		for (size_t n = need; n >= (size_t)v.w && !A.vbuf; n = n / v.w / 2 * v.w) {
 			A.vbuf = xmalloc(n * sizeof *A.vbuf);
