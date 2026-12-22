@@ -12,7 +12,7 @@ xdotool mousemove --sync 85 45 keydown ctrl click 5 keyup ctrl; settle
 shot zoomstep-wheel-out
 # Ctrl++ (Shift+=) and the keypad keys work too; the menu stops at 800%.
 key ctrl+Prior
-key ctrl+plus ctrl+KP_Add ctrl+plus ctrl+plus ctrl+plus
+key ctrl+plus ctrl+KP_Add ctrl+plus ctrl+plus ctrl+plus ctrl+plus ctrl+plus ctrl+plus
 key alt+v; key z
 shot zoomstep-menu-max
 key Escape Escape

@@ -421,7 +421,7 @@ static void set_zoom(int z, int ax, int ay)
 	layout();
 }
 
-static const int zoom_levels[] = { 1, 2, 4, 6, 8 };
+static const int zoom_levels[] = { 1, 2, 3, 4, 5, 6, 7, 8 };
 #define NZOOM NITEMS(zoom_levels)
 
 /* The next zoom level above (dir > 0) or below the current one. */
