@@ -2783,7 +2783,8 @@ static void update_cursor(void)
 {
 	Cursor c = A.cur_arrow;
 	int sx = A.mx, sy = A.my;
-	if (A.viewbmp || A.npop) {
+	if (A.viewbmp || A.npop || A.drag == DRAG_FONTBAR ||
+	    (A.textbar.h && rect_has(A.textbar, sx, sy) && A.drag == DRAG_NONE)) {
 		c = A.cur_arrow;
 	} else if (A.drag == DRAG_SELMOVE) {
 		c = A.cur_move;
