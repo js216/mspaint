@@ -12,7 +12,8 @@ key Down; typetext "3"
 key Up Up Up; typetext "4"
 shot text-updown
 key Escape
-# In a narrow box the text wraps; Up and Down move between the wrapped lines.
+# In a narrow box the text wraps, the space at each break staying at the
+# end of its line; Up and Down move between the wrapped lines.
 tool text
 drag 1 80 260 150 330
 typetext "abcdefg hijklmn opqrstu"

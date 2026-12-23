@@ -790,8 +790,14 @@ static int text_layout(void)
 			}
 			i++;
 		}
-		if (i < len && s[i] != '\n' && have_brk)
+		/* Spaces where the line is full stay at its end, out of sight,
+		 * rather than starting the next line. */
+		if (i < len && s[i] == ' ') {
+			while (i < len && s[i] == ' ')
+				i++;
+		} else if (i < len && s[i] != '\n' && have_brk) {
 			i = brk;
+		}
 		if (n == A.text.caplines) {
 			int cap = A.text.caplines ? 2 * A.text.caplines : 64;
 			TextLine *g = xrealloc(A.text.lines, cap * sizeof *g);
