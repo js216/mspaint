@@ -1,4 +1,5 @@
 #include <ctype.h>
+#include <errno.h>
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
@@ -3884,9 +3885,12 @@ int main(int argc, char **argv)
 		}
 	}
 
+	errno = 0;
 	X.dpy = XOpenDisplay(NULL);
 	if (!X.dpy) {
-		fprintf(stderr, "mspaint: cannot open display\n");
+		int e = errno;
+		fprintf(stderr, "mspaint: cannot open display \"%s\"%s%s\n", XDisplayName(NULL),
+		        e ? ": " : "", e ? strerror(e) : "");
 		return 1;
 	}
 	ui_init_ctx();
