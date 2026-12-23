@@ -17,7 +17,8 @@ for depth in 16 30; do
 		P=$!
 		W=$(timeout 10 xdotool search --sync --onlyvisible --name ' - Paint$' | head -1)
 		xdotool mousemove --sync 700 500; settle 0.5
-		import -window "$W" "$OUT/depth$depth.png"
+		# import with no window would wait for a click
+		[ -n "$W" ] && import -window "$W" "$OUT/depth$depth.png"
 		kill $P; wait $P 2>/dev/null
 	)
 	kill $XD; wait $XD 2>/dev/null

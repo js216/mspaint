@@ -91,7 +91,11 @@ for s in $list; do
 		export DISPLAY=$XVFB_DISPLAY
 	fi
 	: >"$OUT/$SCENARIO.log"
-	start_app
+	# Without a window the scenario cannot run; its failure is counted.
+	if ! start_app; then
+		sed 's/^/        /' "$OUT/$SCENARIO.log"
+		continue
+	fi
 	. "./$s"
 	if [ -n "$APP" ] && ! kill -0 "$APP" 2>/dev/null; then
 		echo "  FAIL  mspaint exited during the scenario"
@@ -104,7 +108,7 @@ for s in $list; do
 		FAILED=$((FAILED + 1))
 	fi
 	if ! xvfb_alive "$XVFB" "$DISPLAY"; then
-		echo "  FAIL  Xvfb on $DISPLAY died during the scenario (see $OUT/xvfb.log)"
+		echo "  FAIL  Xvfb on $DISPLAY failed its check after the scenario: $(xvfb_why "$XVFB" "$DISPLAY") (see $OUT/xvfb.log)"
 		FAILED=$((FAILED + 1))
 	fi
 done

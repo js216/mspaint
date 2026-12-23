@@ -75,6 +75,12 @@ waitwin() {
 
 # shot NAME [WINDOW]: captures a window and compares it with ref/NAME.png
 shot() {
+	# import with no window waits for someone to click one: never call it so
+	if [ -z "${2:-$WID}" ]; then
+		echo "  FAIL  $1 (no window to capture)"
+		FAILED=$((FAILED + 1))
+		return 1
+	fi
 	xdotool mousemove --sync 1000 740
 	settle 0.25
 	import -window "${2:-$WID}" "$OUT/$1.png"
@@ -86,6 +92,7 @@ shot() {
 # SECONDS. A new reference is captured after the whole SECONDS, as there
 # is nothing to tell a finished picture by.
 shot_wait() {
+	[ -n "$WID" ] || { shot "$1"; return; }
 	xdotool mousemove --sync 1000 740
 	end=$(($(date +%s) + $2))
 	if [ "${UPDATE:-0}" = 1 ] || [ ! -f "ref/$1.png" ]; then
@@ -158,11 +165,37 @@ start_xvfb() {
 	return 1
 }
 
-# xvfb_alive PID DISPLAY: the server is running, holds the display and answers
+# xvfb_why PID DISPLAY: says which part of xvfb_alive fails, if any
+xvfb_why() {
+	if ! kill -0 "$1" 2>/dev/null; then
+		echo "the server process is gone"
+	elif [ "$({ tr -d ' \n' <"/tmp/.X${2#:}-lock"; } 2>/dev/null)" != "$1" ]; then
+		echo "its lock file no longer names it"
+	else
+		t0=$(date +%s%N)
+		err=$(DISPLAY=$2 timeout 5 xdotool getdisplaygeometry 2>&1 >/dev/null); rc=$?
+		ms=$((($(date +%s%N) - t0) / 1000000))
+		if [ $rc = 0 ]; then
+			echo "it did not answer ($XVFB_ANSWER), but answers again now (in $ms ms)"
+		else
+			echo "it does not answer (exit $rc after $ms ms: $err)"
+		fi
+	fi
+}
+
+# xvfb_alive PID DISPLAY: the server is running, holds the display and
+# answers. XVFB_ANSWER keeps how the last question went, for xvfb_why.
 xvfb_alive() {
+	XVFB_ANSWER=
 	kill -0 "$1" 2>/dev/null &&
-		[ "$({ tr -d ' \n' <"/tmp/.X${2#:}-lock"; } 2>/dev/null)" = "$1" ] &&
-		DISPLAY=$2 timeout 5 xdotool getdisplaygeometry >/dev/null 2>&1
+		[ "$({ tr -d ' \n' <"/tmp/.X${2#:}-lock"; } 2>/dev/null)" = "$1" ] || return 1
+	t0=$(date +%s%N)
+	err=$(DISPLAY=$2 timeout 5 xdotool getdisplaygeometry 2>&1 >/dev/null) && return 0
+	rc=$?
+	XVFB_ANSWER="exit $rc after $((($(date +%s%N) - t0) / 1000000)) ms"
+	[ $rc = 124 ] && XVFB_ANSWER="$XVFB_ANSWER, timed out"
+	[ -n "$err" ] && XVFB_ANSWER="$XVFB_ANSWER: $err"
+	return 1
 }
 
 # lock_take DIR POLL TRIES: waits until this process holds the lock DIR,
