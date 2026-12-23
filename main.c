@@ -1419,11 +1419,12 @@ static void draw_status(void)
 	if (!r.h)
 		return;
 	ui_fill(A.back, A.gc, r.x, r.y, r.w, r.h, C_FACE);
-	int pw = 110;
-	int p2 = r.w - 18 - pw, p1 = p2 - 2 - pw;
+	int pw = 110, zw = 48;
+	int p3 = r.w - 18 - zw, p2 = p3 - 2 - pw, p1 = p2 - 2 - pw;
 	ui_thin_sunken(A.back, A.gc, 2, r.y + 2, p1 - 4, r.h - 3);
 	ui_thin_sunken(A.back, A.gc, p1, r.y + 2, pw, r.h - 3);
 	ui_thin_sunken(A.back, A.gc, p2, r.y + 2, pw, r.h - 3);
+	ui_thin_sunken(A.back, A.gc, p3, r.y + 2, zw, r.h - 3);
 	int ty = r.y + (r.h - ui_font_height()) / 2 + 1;
 	const char *msg = A.status_text ? A.status_text : "For Help, click Help Topics on the Help Menu.";
 	XRectangle clip = { 4, (short)r.y, (unsigned short)(p1 > 10 ? p1 - 8 : 1), STATUS_H };
@@ -1444,6 +1445,8 @@ static void draw_status(void)
 	else if (A.sel.active)
 		snprintf(buf, sizeof buf, "%dx%d", A.sel.w, A.sel.h);
 	ui_text(A.back, A.gc, X.font, p2 + 6, ty, buf, C_DARK);
+	snprintf(buf, sizeof buf, "%d%%", A.zoom * 100);
+	ui_text(A.back, A.gc, X.font, p3 + zw - 6 - ui_text_width(X.font, buf), ty, buf, C_DARK);
 	int gx = r.w - 2, gy = r.y + r.h - 2;
 	for (int k = 0; k < 3; k++) {
 		int o = 3 + k * 4;
