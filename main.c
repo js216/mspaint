@@ -946,6 +946,35 @@ static void text_caret_pos(int *cx, int *cy)
 	*cy = A.text.y + 1 + k * text_line_h();
 }
 
+/* Moves the caret to the line above (dir < 0) or below, to the place
+ * nearest its present x. A line that wraps ends before its last
+ * character, as a caret after it shows at the start of the next line. */
+static void text_caret_line(int dir)
+{
+	int n = text_layout(), k = 0;
+	const TextLine *L = A.text.lines;
+	for (int i = 0; i < n; i++)
+		if (L[i].start <= A.text.caret)
+			k = i;
+	int t = k + dir;
+	if (t < 0 || t >= n)
+		return;
+	int x = XTextWidth(A.tfont, A.text.s + L[k].start, (int)(A.text.caret - L[k].start));
+	size_t end = L[t].start + L[t].len;
+	if (t + 1 < n && L[t + 1].start == end && end > L[t].start)
+		end--;
+	size_t best = L[t].start;
+	int bestd = x;
+	for (size_t p = L[t].start + 1; p <= end; p++) {
+		int d = abs(XTextWidth(A.tfont, A.text.s + L[t].start, (int)(p - L[t].start)) - x);
+		if (d < bestd) {
+			bestd = d;
+			best = p;
+		}
+	}
+	A.text.caret = best;
+}
+
 static void text_key(KeySym ks, const char *txt, int n)
 {
 	switch (ks) {
@@ -971,6 +1000,10 @@ static void text_key(KeySym ks, const char *txt, int n)
 	case XK_Right:
 		if (A.text.caret < A.text.len)
 			A.text.caret++;
+		return;
+	case XK_Up:
+	case XK_Down:
+		text_caret_line(ks == XK_Up ? -1 : 1);
 		return;
 	case XK_Home:
 		while (A.text.caret > 0 && A.text.s[A.text.caret - 1] != '\n')
