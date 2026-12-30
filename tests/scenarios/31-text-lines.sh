@@ -4,6 +4,9 @@ key ctrl+e; waitwin Attributes
 typetext 120; key Tab; typetext 10900; key Return; settle
 tool text
 click 1 70 40
+# 513 lines at the default 22 pt would be taller than the largest
+# picture; 12 pt from the size box keeps them in.
+click 1 415 60; key Down Down Down Down Down Return; settle
 xdotool key --delay 5 --repeat 530 Return
 typetext "end"
 # Scroll to the bottom of the picture.

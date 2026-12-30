@@ -15,8 +15,16 @@ key Escape
 # In a narrow box the text wraps, the space at each break staying at the
 # end of its line; Up and Down move between the wrapped lines.
 tool text
-drag 1 80 260 150 330
+drag 1 320 100 455 290
 typetext "abcdefg hijklmn opqrstu"
 key Up Up; typetext "<"
 shot text-updown-wrap
+key Escape
+# Lines past the picture's bottom edge are cut off, and so is the caret:
+# it was drawn on the grey workspace below the picture.
+tool text
+drag 1 80 280 200 320
+typetext "a"
+key Return Return Return
+shot text-caret-bottom
 key Escape

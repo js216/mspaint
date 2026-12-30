@@ -1667,7 +1667,12 @@ static void draw_overlays(void)
 		dash_rect(ox + A.text.x * z - 1, oy + A.text.y * z - 1, A.text.w * z + 2, A.text.h * z + 2);
 		int cx, cy;
 		text_caret_pos(&cx, &cy);
-		ui_fill(A.back, A.gc, ox + cx * z, oy + cy * z, z > 1 ? z / 2 : 1, text_line_h() * z, C_DARK);
+		/* The text is cut off at the picture's edges, and the caret with it. */
+		int ch = text_line_h();
+		if (ch > A.img.h - cy)
+			ch = A.img.h - cy;
+		if (cx < A.img.w && ch > 0)
+			ui_fill(A.back, A.gc, ox + cx * z, oy + cy * z, z > 1 ? z / 2 : 1, ch * z, C_DARK);
 	}
 	if (A.hover && A.drag == DRAG_NONE && !A.npop) {
 		if (A.tool == T_ERASER) {
