@@ -369,7 +369,8 @@ static void layout(void)
 	}
 	A.work = (Rect){ left, y, A.ww - left, bottom - y };
 	A.textbar = (Rect){ 0, 0, 0, 0 };
-	if (A.show_text && A.tool == T_TEXT) {
+	/* The Fonts bar shows only while a text box is open. */
+	if (A.show_text && A.tool == T_TEXT && A.text.active) {
 		int fx = A.work.x + A.fontbar_x, fy = A.work.y + A.fontbar_y;
 		if (fx + FONTBAR_W > A.ww) fx = A.ww - FONTBAR_W;
 		if (fy + FONTBAR_H > A.wh) fy = A.wh - FONTBAR_H;
@@ -763,7 +764,7 @@ static void find_families(void)
 	if (!A.nfam)
 		A.families[A.nfam++] = 0;
 	A.family = 0;
-	A.fsize = 4;
+	A.fsize = 9; /* 22 pt */
 }
 
 static int text_line_h(void)
