@@ -42,6 +42,23 @@ static const char *const tool_names[NTOOLS] = {
 	"Polygon", "Ellipse", "Rounded Rectangle",
 };
 
+/* Each tool's key, with Shift for the second tool on the same key. The
+ * tooltips show them too. */
+static const struct {
+	KeySym ks;
+	int shift;
+	const char *label;
+} tool_keys[NTOOLS] = {
+	[T_FREESEL] = { XK_s, 1, "Shift+S" }, [T_SELECT] = { XK_s, 0, "S" },
+	[T_ERASER] = { XK_e, 0, "E" },        [T_FILL] = { XK_f, 0, "F" },
+	[T_PICK] = { XK_i, 0, "I" },          [T_MAGNIFY] = { XK_z, 0, "Z" },
+	[T_PENCIL] = { XK_p, 0, "P" },        [T_BRUSH] = { XK_b, 0, "B" },
+	[T_AIRBRUSH] = { XK_a, 0, "A" },      [T_TEXT] = { XK_t, 0, "T" },
+	[T_LINE] = { XK_l, 0, "L" },          [T_CURVE] = { XK_l, 1, "Shift+L" },
+	[T_RECT] = { XK_r, 0, "R" },          [T_POLYGON] = { XK_n, 0, "N" },
+	[T_ELLIPSE] = { XK_o, 0, "O" },       [T_RRECT] = { XK_r, 1, "Shift+R" },
+};
+
 static const char *const tool_help[NTOOLS] = {
 	"Selects a free-form part of the picture to move, copy, or edit.",
 	"Selects a rectangular part of the picture to move, copy, or edit.",
@@ -1831,8 +1848,12 @@ static void redraw(void)
 		draw_textbar();
 		for (int i = 0; i < A.npop; i++)
 			draw_popup(i);
-		if (A.tip_tool && !A.npop && A.drag == DRAG_NONE)
-			draw_tooltip(tool_names[A.tip_tool - 1]);
+		if (A.tip_tool && !A.npop && A.drag == DRAG_NONE) {
+			char tip[64];
+			snprintf(tip, sizeof tip, "%s (%s)", tool_names[A.tip_tool - 1],
+			         tool_keys[A.tip_tool - 1].label);
+			draw_tooltip(tip);
+		}
 	}
 	XCopyArea(X.dpy, A.back, A.win, A.gc, 0, 0, A.ww, A.wh, 0, 0);
 	XFlush(X.dpy);
@@ -3618,21 +3639,12 @@ static void step_size(int d)
 /* Single keys without Ctrl: tools, sizes and colors. ks is the unshifted keysym. */
 static int tool_key(KeySym ks, int shift)
 {
+	/* Shift picks a key's second tool; on a key with one tool it is ignored. */
 	int t = -1;
+	for (int i = 0; i < NTOOLS; i++)
+		if (tool_keys[i].ks == ks && (tool_keys[i].shift == shift || (t < 0 && !tool_keys[i].shift)))
+			t = i;
 	switch (ks) {
-	case XK_p: t = T_PENCIL; break;
-	case XK_b: t = T_BRUSH; break;
-	case XK_a: t = T_AIRBRUSH; break;
-	case XK_e: t = T_ERASER; break;
-	case XK_f: t = T_FILL; break;
-	case XK_i: t = T_PICK; break;
-	case XK_z: t = T_MAGNIFY; break;
-	case XK_t: t = T_TEXT; break;
-	case XK_s: t = shift ? T_FREESEL : T_SELECT; break;
-	case XK_l: t = shift ? T_CURVE : T_LINE; break;
-	case XK_r: t = shift ? T_RRECT : T_RECT; break;
-	case XK_o: t = T_ELLIPSE; break;
-	case XK_n: t = T_POLYGON; break;
 	case XK_bracketleft: step_size(-1); return 1;
 	case XK_bracketright: step_size(1); return 1;
 	case XK_x: {
